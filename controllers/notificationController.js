@@ -397,14 +397,23 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
       .replace(/\{\{\s*contact_email\s*\}\}/gi, jasmelEmail)
       .replace(/\{\{\s*phone\s*\}\}/gi, clinicPhone);
 
+    const SERVICE_LINKS = {
+      exomind: 'https://innovativemedicalwellness.com/en/brain-health',
+      biohacking: 'https://innovativemedicalwellness.com/en/biohacking-and-optimization',
+      weightLoss: 'https://innovativemedicalwellness.com/en/weight-loss-programs',
+      antiAging: 'https://innovativemedicalwellness.com/en/anti-aging-medicine',
+      regenerative: 'https://innovativemedicalwellness.com/en/regenerative-medicine',
+      chiroPt: 'https://innovativemedicalwellness.com/en/chiropractic-and-physical-therapy',
+    };
+
     const EMAIL_PRESETS = {
       dec_yearend_benefits: {
-        subject: `Year-End Wellness Check-In & Benefits Reminder — ${clinicName}`,
+        subject: `Year-End Wellness Check-In & Featured Programs — ${clinicName}`,
         heroTitle: `Year-End Benefits &amp; Wellness Check-In`,
         intro: `As December begins, we want to send a helpful year-end reminder from <strong>${clinicName}</strong>. For many patients, annual health insurance deductibles, HSA, and FSA wellness funds reset on December 31—making early December a great time to schedule any remaining evaluations or supportive visits before holiday schedules fill up.`,
-        highlight: `<strong>December Schedule &amp; New Physician-Guided Protocols:</strong><br>
-        In addition to chiropractic and rehabilitative care, our clinic has expanded its individualized, physician-guided wellness protocols and in-office consultations. If you would like to review which options may fit your goals before year-end, our clinical team would be glad to speak with you (in-office evaluation required; insurance/HSA/FSA eligibility varies by plan).`,
-        ctaSubject: 'Year-End Consultation & Benefits Inquiry',
+        highlight: `<strong>December Schedule &amp; Featured Physician-Guided Programs:</strong><br>
+        Whether you are looking to complete year-end <strong>Chiropractic &amp; Physical Therapy</strong> visits or explore our expanded offerings—including <strong>EXOMIND™ Brain Wellness</strong>, <strong>Weight Loss Programs</strong>, <strong>Anti-Aging Medicine</strong>, and <strong>Regenerative Medicine</strong>—our clinical team would be glad to speak with you (in-office evaluation required for candidacy; insurance/HSA/FSA eligibility varies by plan).`,
+        ctaSubject: 'Year-End Consultation & Program Inquiry',
         closing: 'Wishing you a healthy, stress-free December!',
       },
       dec_hanukkah: {
@@ -412,43 +421,43 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
         heroTitle: `Warm Hanukkah Wishes from ${clinicName}`,
         intro: `As the Festival of Lights begins, all of us at <strong>${clinicName}</strong> wish you, your family, and your loved ones a joyful, peaceful, and healthy Hanukkah.`,
         highlight: `<strong>Here for Your Health Through the Holiday Season:</strong><br>
-        Holiday travel, hosting, and busy schedules can take a toll on your energy, posture, and mobility. Our office has December consultation openings and newly expanded physician-guided wellness and rehabilitative protocols we would be happy to discuss with you whenever it is convenient (in-office evaluation required for candidacy).`,
-        ctaSubject: 'December Consultation Inquiry',
+        Holiday travel, hosting, and busy schedules can take a toll on your energy, mental clarity, and mobility. Our office has December consultation openings for <strong>EXOMIND™ Brain Wellness</strong>, <strong>Weight Loss Programs</strong>, <strong>Anti-Aging Medicine</strong>, <strong>Regenerative Medicine</strong>, and <strong>Chiropractic &amp; Physical Therapy</strong> (in-office evaluation required for candidacy).`,
+        ctaSubject: 'December Consultation & Program Inquiry',
         closing: 'Chag Sameach — wishing you eight bright nights of peace and wellness!',
       },
       dec_christmas_holidays: {
         subject: `Warm Holiday & Christmas Wishes from ${clinicName} 🎄`,
         heroTitle: `Warm Holiday &amp; Christmas Wishes`,
         intro: `From our entire clinical team at <strong>${clinicName}</strong>, we wish you and your family a Merry Christmas and a warm, peaceful holiday season. Thank you for allowing us to be part of your health and wellness journey throughout the year.`,
-        highlight: `<strong>Holiday Hours &amp; Looking Ahead:</strong><br>
-        Our office is happy to help you coordinate any pre- or post-holiday appointments. We have also introduced updated physician-guided wellness and rehabilitative protocols and individualized consultations—whenever you have a moment, we would be glad to talk through your options in person.`,
+        highlight: `<strong>Holiday Hours &amp; Looking Ahead to the New Year:</strong><br>
+        Our office is happy to help you coordinate any pre- or post-holiday appointments. We also invite you to explore our physician-guided programs—<strong>EXOMIND™</strong>, <strong>Weight Loss Programs</strong>, <strong>Anti-Aging Medicine</strong>, <strong>Regenerative Medicine</strong>, and <strong>Chiropractic &amp; Physical Therapy</strong>—during an individualized in-office consultation.`,
         ctaSubject: 'Holiday & New Year Consultation Inquiry',
         closing: 'Wishing you and your loved ones a restful, healthy, and joyful holiday season!',
       },
       dec_new_year_2027: {
-        subject: `Happy New Year 2027 from ${clinicName} — Start the Year Strong ✨`,
+        subject: `Happy New Year 2027 from ${clinicName} — Start Strong ✨`,
         heroTitle: `Happy New Year 2027 from ${clinicName}`,
         intro: `As we welcome 2027, everyone at <strong>${clinicName}</strong> wishes you a healthy, energized, and fulfilling New Year!`,
-        highlight: `<strong>Start 2027 With a Personalized Care Plan:</strong><br>
-        A new year is the ideal time to check in on your mobility, posture, and overall wellness goals. Our practice offers expanded physician-guided rehabilitative and supportive wellness protocols tailored to each individual after an in-office clinical evaluation. Reach out whenever you are ready to schedule your January consultation.`,
-        ctaSubject: '2027 Wellness Consultation Inquiry',
+        highlight: `<strong>Start 2027 With a Personalized Physician-Guided Plan:</strong><br>
+        A new year is the ideal time to invest in your mental wellness, longevity, and physical strength. Schedule a January consultation to learn more about <strong>EXOMIND™ Brain Wellness</strong>, <strong>Weight Loss Programs</strong>, <strong>Anti-Aging Medicine</strong>, <strong>Regenerative Medicine</strong>, and <strong>Chiropractic &amp; Physical Therapy</strong> (in-office clinical evaluation required for candidacy).`,
+        ctaSubject: '2027 Wellness & Program Consultation Inquiry',
         closing: 'Here is to a strong, healthy, and vibrant 2027!',
       },
       reactivation_60d: {
-        subject: `Checking In From ${clinicName} — New Physician-Guided Care & Wellness Options`,
-        heroTitle: `Checking In From ${clinicName} — New Care &amp; Wellness Options`,
-        intro: `It has been a while since we last saw you at <strong>${clinicName}</strong>, and our team wanted to personally check in and share a quick practice update.`,
-        highlight: `<strong>Practice Update — New Physician-Guided Protocols &amp; Consultations:</strong><br>
-        We have expanded our in-office clinical protocols and individualized wellness consultations—including chiropractic &amp; rehabilitative care, posture/mobility evaluations, and supportive wellness options. Whenever you have a moment, we would be happy to discuss what may be appropriate for your goals during an in-office evaluation.`,
-        ctaSubject: 'Consultation & Care Options Inquiry',
+        subject: `Checking In From ${clinicName} — EXOMIND™, Weight Loss, Anti-Aging & Care Options`,
+        heroTitle: `Checking In From ${clinicName} — New Protocols &amp; Programs`,
+        intro: `It has been a while since we last saw you at <strong>${clinicName}</strong>, and our team wanted to personally check in and share our expanded physician-guided clinical programs.`,
+        highlight: `<strong>Practice Update — Expanded Clinical &amp; Wellness Programs:</strong><br>
+        Whenever you have a moment, we would be glad to talk with you about our current offerings, including <strong>EXOMIND™ Brain Wellness &amp; Biohacking</strong>, <strong>Medical Weight Loss Programs</strong>, <strong>Anti-Aging Medicine</strong>, <strong>Regenerative Medicine</strong>, and <strong>Chiropractic &amp; Physical Therapy</strong>. All care plans are tailored individually following an in-office evaluation.`,
+        ctaSubject: 'Consultation & Care Programs Inquiry',
         closing: 'We look forward to hearing from you whenever the timing is right.',
       },
       post_visit_review: {
         subject: `Thank You for Visiting ${clinicName} — Quick Follow-Up`,
         heroTitle: `Thank You for Visiting ${clinicName}`,
         intro: `Thank you for coming in to see us at <strong>${clinicName}</strong>. We appreciate the trust you place in our clinical team and hope your recent visit was helpful and comfortable.`,
-        highlight: `<strong>Follow-Up &amp; Feedback:</strong><br>
-        If you have any non-urgent scheduling questions or would like to book your next follow-up visit, simply reply or call our office. If you had a positive experience, leaving a brief Google review helps other patients in our community find our clinic.`,
+        highlight: `<strong>Follow-Up, Reviews &amp; Additional Care Options:</strong><br>
+        If you have any non-urgent scheduling questions or would like to ask about our other physician-guided services—such as <strong>EXOMIND™</strong>, <strong>Weight Loss Programs</strong>, <strong>Anti-Aging Medicine</strong>, <strong>Regenerative Medicine</strong>, or <strong>Chiropractic &amp; Physical Therapy</strong>—simply reply or call our office. If you enjoyed your visit, we deeply appreciate a brief Google review!`,
         ctaSubject: 'Follow-Up Appointment Question',
         closing: 'Thank you again for choosing our practice!',
       },
@@ -487,6 +496,17 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
     
     <div class="highlight-box">
       ${preset.highlight}
+    </div>
+
+    <div style="background:#F0FDFA; border:1px solid #99F6E4; border-radius:10px; padding:14px 16px; margin:16px 0;">
+      <div style="font-weight:800; color:#115E59; margin-bottom:8px; font-size:14px;">Explore Our Featured Programs &amp; Services:</div>
+      <ul style="margin:0; padding-left:18px; line-height:1.7; font-size:14px;">
+        <li>🧠 <a href="${SERVICE_LINKS.exomind}" style="color:#0F766E; font-weight:700;">EXOMIND™ Brain Wellness</a> &amp; <a href="${SERVICE_LINKS.biohacking}" style="color:#0F766E; font-weight:700;">Biohacking &amp; Optimization</a></li>
+        <li>⚖️ <a href="${SERVICE_LINKS.weightLoss}" style="color:#0F766E; font-weight:700;">Medical Weight Loss Programs</a></li>
+        <li>✨ <a href="${SERVICE_LINKS.antiAging}" style="color:#0F766E; font-weight:700;">Anti-Aging Medicine</a></li>
+        <li>🌿 <a href="${SERVICE_LINKS.regenerative}" style="color:#0F766E; font-weight:700;">Regenerative Medicine</a></li>
+        <li>🦴 <a href="${SERVICE_LINKS.chiroPt}" style="color:#0F766E; font-weight:700;">Chiropractic &amp; Physical Therapy</a></li>
+      </ul>
     </div>
 
     <p>If you would like to learn more or schedule a consultation, you can reach us in whichever way is easiest for you:</p>
