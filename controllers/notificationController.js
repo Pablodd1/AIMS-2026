@@ -252,16 +252,22 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
     const clinicAddress = (user && user.Address) || process.env.CLINIC_ADDRESS || 'North Miami Beach, FL';
     const jasmelEmail = 'jasmel.acosta@gmail.com';
 
-    // TCPA Opt-Out Enforcement: load any phones that previously replied STOP/UNSUBSCRIBE
+    // TCPA Opt-Out Enforcement: load phones whose latest opt-in/out event is STOP/UNSUBSCRIBE
     const optedOutPhones = new Set();
     if (ActivityLog && typeof ActivityLog.find === 'function') {
-      const stopLogs = await ActivityLog.find({ action: 'campaign_sms_reply', 'details.isOptOut': true })
-        .select('details.from')
+      const prefLogs = await ActivityLog.find({
+        action: 'campaign_sms_reply',
+        $or: [{ 'details.isOptOut': true }, { 'details.isResubscribe': true }],
+      })
+        .sort({ createdAt: 1 })
+        .select('details.from details.isOptOut details.isResubscribe')
         .lean()
         .catch(() => []);
-      stopLogs.forEach((l) => {
+      prefLogs.forEach((l) => {
         const p = normalizeUsE164(l && l.details && l.details.from);
-        if (p) optedOutPhones.add(p);
+        if (!p) return;
+        if (l.details.isOptOut) optedOutPhones.add(p);
+        else if (l.details.isResubscribe) optedOutPhones.delete(p);
       });
     }
 
@@ -391,18 +397,66 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
       .replace(/\{\{\s*contact_email\s*\}\}/gi, jasmelEmail)
       .replace(/\{\{\s*phone\s*\}\}/gi, clinicPhone);
 
-    const isReactivation = campaignId === 'reactivation_60d';
-    const emailHeroTitle = isReactivation
-      ? `Checking In From ${clinicName} — New Care &amp; Wellness Options`
-      : `Warm Holiday Wishes from ${clinicName}`;
-    const emailIntro = isReactivation
-      ? `It has been a while since we last saw you at <strong>${clinicName}</strong>, and our team wanted to personally check in and share a quick practice update.`
-      : `As the holiday season begins, all of us at <strong>${clinicName}</strong> want to thank you for trusting our team with your care and wellness.`;
-    const emailHighlight = isReactivation
-      ? `<strong>Practice Update — New Physician-Guided Protocols &amp; Consultations:</strong><br>
-      We have expanded our in-office clinical protocols and individualized wellness consultations—including chiropractic &amp; rehabilitative care, posture/mobility evaluations, and supportive wellness options. Whenever you have a moment, we would be happy to discuss what may be appropriate for your goals during an in-office evaluation.`
-      : `<strong>Practice Update — New Protocols &amp; Care Options:</strong><br>
-      We have recently added new physician-guided rehabilitative and wellness protocols at our clinic. Whenever you have a moment, we would be glad to talk with you about our updated care options and answer any questions.`;
+    const EMAIL_PRESETS = {
+      dec_yearend_benefits: {
+        subject: `Year-End Wellness Check-In & Benefits Reminder — ${clinicName}`,
+        heroTitle: `Year-End Benefits &amp; Wellness Check-In`,
+        intro: `As December begins, we want to send a helpful year-end reminder from <strong>${clinicName}</strong>. For many patients, annual health insurance deductibles, HSA, and FSA wellness funds reset on December 31—making early December a great time to schedule any remaining evaluations or supportive visits before holiday schedules fill up.`,
+        highlight: `<strong>December Schedule &amp; New Physician-Guided Protocols:</strong><br>
+        In addition to chiropractic and rehabilitative care, our clinic has expanded its individualized, physician-guided wellness protocols and in-office consultations. If you would like to review which options may fit your goals before year-end, our clinical team would be glad to speak with you (in-office evaluation required; insurance/HSA/FSA eligibility varies by plan).`,
+        ctaSubject: 'Year-End Consultation & Benefits Inquiry',
+        closing: 'Wishing you a healthy, stress-free December!',
+      },
+      dec_hanukkah: {
+        subject: `Warm Hanukkah Wishes from ${clinicName} 🕎`,
+        heroTitle: `Warm Hanukkah Wishes from ${clinicName}`,
+        intro: `As the Festival of Lights begins, all of us at <strong>${clinicName}</strong> wish you, your family, and your loved ones a joyful, peaceful, and healthy Hanukkah.`,
+        highlight: `<strong>Here for Your Health Through the Holiday Season:</strong><br>
+        Holiday travel, hosting, and busy schedules can take a toll on your energy, posture, and mobility. Our office has December consultation openings and newly expanded physician-guided wellness and rehabilitative protocols we would be happy to discuss with you whenever it is convenient (in-office evaluation required for candidacy).`,
+        ctaSubject: 'December Consultation Inquiry',
+        closing: 'Chag Sameach — wishing you eight bright nights of peace and wellness!',
+      },
+      dec_christmas_holidays: {
+        subject: `Warm Holiday & Christmas Wishes from ${clinicName} 🎄`,
+        heroTitle: `Warm Holiday &amp; Christmas Wishes`,
+        intro: `From our entire clinical team at <strong>${clinicName}</strong>, we wish you and your family a Merry Christmas and a warm, peaceful holiday season. Thank you for allowing us to be part of your health and wellness journey throughout the year.`,
+        highlight: `<strong>Holiday Hours &amp; Looking Ahead:</strong><br>
+        Our office is happy to help you coordinate any pre- or post-holiday appointments. We have also introduced updated physician-guided wellness and rehabilitative protocols and individualized consultations—whenever you have a moment, we would be glad to talk through your options in person.`,
+        ctaSubject: 'Holiday & New Year Consultation Inquiry',
+        closing: 'Wishing you and your loved ones a restful, healthy, and joyful holiday season!',
+      },
+      dec_new_year_2027: {
+        subject: `Happy New Year 2027 from ${clinicName} — Start the Year Strong ✨`,
+        heroTitle: `Happy New Year 2027 from ${clinicName}`,
+        intro: `As we welcome 2027, everyone at <strong>${clinicName}</strong> wishes you a healthy, energized, and fulfilling New Year!`,
+        highlight: `<strong>Start 2027 With a Personalized Care Plan:</strong><br>
+        A new year is the ideal time to check in on your mobility, posture, and overall wellness goals. Our practice offers expanded physician-guided rehabilitative and supportive wellness protocols tailored to each individual after an in-office clinical evaluation. Reach out whenever you are ready to schedule your January consultation.`,
+        ctaSubject: '2027 Wellness Consultation Inquiry',
+        closing: 'Here is to a strong, healthy, and vibrant 2027!',
+      },
+      reactivation_60d: {
+        subject: `Checking In From ${clinicName} — New Physician-Guided Care & Wellness Options`,
+        heroTitle: `Checking In From ${clinicName} — New Care &amp; Wellness Options`,
+        intro: `It has been a while since we last saw you at <strong>${clinicName}</strong>, and our team wanted to personally check in and share a quick practice update.`,
+        highlight: `<strong>Practice Update — New Physician-Guided Protocols &amp; Consultations:</strong><br>
+        We have expanded our in-office clinical protocols and individualized wellness consultations—including chiropractic &amp; rehabilitative care, posture/mobility evaluations, and supportive wellness options. Whenever you have a moment, we would be happy to discuss what may be appropriate for your goals during an in-office evaluation.`,
+        ctaSubject: 'Consultation & Care Options Inquiry',
+        closing: 'We look forward to hearing from you whenever the timing is right.',
+      },
+      post_visit_review: {
+        subject: `Thank You for Visiting ${clinicName} — Quick Follow-Up`,
+        heroTitle: `Thank You for Visiting ${clinicName}`,
+        intro: `Thank you for coming in to see us at <strong>${clinicName}</strong>. We appreciate the trust you place in our clinical team and hope your recent visit was helpful and comfortable.`,
+        highlight: `<strong>Follow-Up &amp; Feedback:</strong><br>
+        If you have any non-urgent scheduling questions or would like to book your next follow-up visit, simply reply or call our office. If you had a positive experience, leaving a brief Google review helps other patients in our community find our clinic.`,
+        ctaSubject: 'Follow-Up Appointment Question',
+        closing: 'Thank you again for choosing our practice!',
+      },
+    };
+
+    const baseCampKey = String(campaignId || '').replace(/_test$/i, '');
+    const preset = EMAIL_PRESETS[baseCampKey] || EMAIL_PRESETS.dec_christmas_holidays;
+    const sub = String(emailSubject || '').trim() || preset.subject;
 
     const renderHtml = (name) => `
 <!DOCTYPE html>
@@ -425,14 +479,14 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
 <body>
 <div class="email-container">
   <div class="header">
-    <h1>${emailHeroTitle}</h1>
+    <h1>${preset.heroTitle}</h1>
   </div>
   <div class="content">
     <p>Dear ${String(name || 'there').split(/\s+/)[0]},</p>
-    <p>${emailIntro}</p>
+    <p>${preset.intro}</p>
     
     <div class="highlight-box">
-      ${emailHighlight}
+      ${preset.highlight}
     </div>
 
     <p>If you would like to learn more or schedule a consultation, you can reach us in whichever way is easiest for you:</p>
@@ -445,10 +499,10 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
 
     <div style="text-align:center; margin:24px 0 12px;">
       <a href="${clinicWebsite}" class="btn">Visit Our Website</a>
-      <a href="mailto:${companyEmail}?cc=${jasmelEmail}&subject=${encodeURIComponent(isReactivation ? 'Consultation & Care Options Inquiry' : 'Clinic Consultation Inquiry')}" class="btn" style="background:#2F62B5;">Email Our Office</a>
+      <a href="mailto:${companyEmail}?cc=${jasmelEmail}&subject=${encodeURIComponent(preset.ctaSubject)}" class="btn" style="background:#2F62B5;">Email Our Office</a>
     </div>
 
-    <p>${isReactivation ? 'We look forward to hearing from you whenever the timing is right.' : 'Wishing you and your family a restful, healthy, and joyful holiday season!'}</p>
+    <p>${preset.closing}</p>
     <p style="margin-bottom:0;">Warmest regards,<br><strong>${clinicName} Team</strong></p>
   </div>
   <div class="footer">
@@ -471,8 +525,9 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
         recipientCount: deduped.length,
         excludedStaffCount: excludedCount,
         sampleRecipients: deduped.slice(0, 10),
+        sampleSubject: sub,
         sampleMessage: renderBody(sample.name),
-        sampleHtml: (channel === 'email' || channel === 'both') ? renderHtml(sample.name) : null,
+        sampleHtml: renderHtml(sample.name),
       });
     }
 
@@ -494,8 +549,6 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
         });
       }
     }
-
-    const sub = String(emailSubject || '').trim() || `🦃 Happy Thanksgiving from ${clinicName}`;
 
     for (const t of deduped) {
       let smsSent = false;
@@ -576,6 +629,7 @@ const twilioInbound = asyncHandler(async (req, res) => {
     }
 
     const isOptOut = /^\s*(stop|unsubscribe|cancel|end|quit)\s*$/i.test(bodyText);
+    const isResubscribe = /^\s*(start|unstop|yes)\s*$/i.test(bodyText);
 
     if (ActivityLog && typeof ActivityLog.create === 'function') {
       await ActivityLog.create({
@@ -588,12 +642,13 @@ const twilioInbound = asyncHandler(async (req, res) => {
           body: bodyText.slice(0, 1000),
           messageSid,
           isOptOut,
+          isResubscribe,
         },
       }).catch(() => {});
     }
 
     // Forward patient reply to clinic / Jasmel email if configured
-    if (!isOptOut && process.env.NODE_MAILER_USER && process.env.NODE_MAILER_PASS) {
+    if (!isOptOut && !isResubscribe && process.env.NODE_MAILER_USER && process.env.NODE_MAILER_PASS) {
       try {
         const nodemailer = require('nodemailer');
         const transporter = nodemailer.createTransport({
@@ -614,6 +669,9 @@ const twilioInbound = asyncHandler(async (req, res) => {
     res.set('Content-Type', 'text/xml');
     if (isOptOut) {
       return res.send('<Response><Message>You have been unsubscribed from Innovative Medical Wellness text messages. Reply START to resubscribe.</Message></Response>');
+    }
+    if (isResubscribe) {
+      return res.send('<Response><Message>You have been resubscribed to Innovative Medical Wellness text messages. Reply STOP anytime to opt out.</Message></Response>');
     }
     return res.send('<Response><Message>Thank you for messaging Innovative Medical Wellness! Our team received your text and will reply or call you shortly.</Message></Response>');
   } catch (e) {
