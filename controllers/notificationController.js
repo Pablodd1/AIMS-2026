@@ -241,7 +241,7 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
     if (rawMsg.length > 2000) return res.status(400).json({ response: false, msg: 'Message too long (max 2000 chars).' });
 
     const user = await User.findById(req.user)
-      .select('clinicName website email businessMail phone_number notificationPhones')
+      .select('clinicName website email businessMail phone_number Address notificationPhones')
       .lean()
       .catch(() => null);
 
@@ -249,7 +249,21 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
     const clinicWebsite = (user && user.website) || process.env.CLINIC_WEBSITE || 'https://innovativemedicalwellness.com';
     const companyEmail = (user && (user.businessMail || user.email)) || 'info@innovativemedicalwellness.com';
     const clinicPhone = (user && user.phone_number) || '305-864-1373';
+    const clinicAddress = (user && user.Address) || process.env.CLINIC_ADDRESS || 'North Miami Beach, FL';
     const jasmelEmail = 'jasmel.acosta@gmail.com';
+
+    // TCPA Opt-Out Enforcement: load any phones that previously replied STOP/UNSUBSCRIBE
+    const optedOutPhones = new Set();
+    if (ActivityLog && typeof ActivityLog.find === 'function') {
+      const stopLogs = await ActivityLog.find({ action: 'campaign_sms_reply', 'details.isOptOut': true })
+        .select('details.from')
+        .lean()
+        .catch(() => []);
+      stopLogs.forEach((l) => {
+        const p = normalizeUsE164(l && l.details && l.details.from);
+        if (p) optedOutPhones.add(p);
+      });
+    }
 
     // Strict internal staff & company exclusion registry.
     // Explicit user constraint: Never text/email Jeffrey Draesel/Draysol, Maria Draesel/Draysol, Caitlyn Moore, Caitlyn Draesel/Draysol, or company staff.
@@ -298,8 +312,8 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
         if (user && (em === String(user.email || '').toLowerCase() || em === String(user.businessMail || '').toLowerCase())) return true;
       }
 
-      // Blocked internal clinic and doctor notification phone numbers
-      if (ph && internalPhones.has(ph)) return true;
+      // Blocked internal clinic and doctor notification phone numbers, or TCPA opted-out numbers
+      if (ph && (internalPhones.has(ph) || optedOutPhones.has(ph))) return true;
 
       return false;
     }
@@ -379,16 +393,16 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
 
     const isReactivation = campaignId === 'reactivation_60d';
     const emailHeroTitle = isReactivation
-      ? `✨ We Miss You at ${clinicName} — New Protocols &amp; Treatments`
-      : `🦃 Happy Thanksgiving from ${clinicName}`;
+      ? `Checking In From ${clinicName} — New Care &amp; Wellness Options`
+      : `Warm Holiday Wishes from ${clinicName}`;
     const emailIntro = isReactivation
-      ? `It has been a little while since your last visit at <strong>${clinicName}</strong>, and we wanted to personally check in on how you are feeling.`
-      : `As the holiday season begins, all of us at <strong>${clinicName}</strong> want to express our deepest gratitude for trusting us with your health, recovery, and wellness.`;
+      ? `It has been a while since we last saw you at <strong>${clinicName}</strong>, and our team wanted to personally check in and share a quick practice update.`
+      : `As the holiday season begins, all of us at <strong>${clinicName}</strong> want to thank you for trusting our team with your care and wellness.`;
     const emailHighlight = isReactivation
-      ? `<strong>✨ What&rsquo;s New for Your Recovery &amp; Longevity:</strong><br>
-      We have introduced <strong>new clinical protocols and treatments</strong>—including targeted spinal &amp; joint decompression, <strong>IV Wellness Therapy</strong>, <strong>Peptide Protocols</strong>, and <strong>PRP Regenerative Care</strong>—designed to relieve stubborn pain, boost energy, and restore mobility. We would love to talk with you about which option fits your goals when you get a moment!`
-      : `<strong>✨ Practice Update &amp; New Care Options:</strong><br>
-      We have recently introduced advanced <strong>new protocols and treatments</strong> designed to accelerate recovery, relieve stubborn pain, and enhance mobility. We would love to talk with you about them whenever you get a moment!`;
+      ? `<strong>Practice Update — New Physician-Guided Protocols &amp; Consultations:</strong><br>
+      We have expanded our in-office clinical protocols and individualized wellness consultations—including chiropractic &amp; rehabilitative care, posture/mobility evaluations, and supportive wellness options. Whenever you have a moment, we would be happy to discuss what may be appropriate for your goals during an in-office evaluation.`
+      : `<strong>Practice Update — New Protocols &amp; Care Options:</strong><br>
+      We have recently added new physician-guided rehabilitative and wellness protocols at our clinic. Whenever you have a moment, we would be glad to talk with you about our updated care options and answer any questions.`;
 
     const renderHtml = (name) => `
 <!DOCTYPE html>
@@ -399,13 +413,13 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
   body { margin:0; padding:0; background:#F4F1E8; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:#1A1916; }
   .email-container { max-width:600px; margin:24px auto; background:#ffffff; border-radius:14px; overflow:hidden; border:1px solid #D9CCA6; box-shadow:0 4px 15px rgba(0,0,0,0.06); }
   .header { background:#0F766E; color:#ffffff; padding:24px 20px; text-align:center; }
-  .header h1 { margin:0; font-size:22px; font-weight:800; }
+  .header h1 { margin:0; font-size:21px; font-weight:800; }
   .content { padding:26px 24px; line-height:1.6; font-size:15px; color:#334155; }
   .highlight-box { background:#F8FAFC; border-left:4px solid #0F766E; padding:14px 16px; margin:18px 0; border-radius:0 8px 8px 0; }
   .channels { margin:20px 0; padding:0; list-style:none; }
-  .channels li { margin-bottom:10px; display:flex; align-items:center; gap:8px; font-weight:600; color:#0F172A; }
+  .channels li { margin-bottom:10px; font-weight:600; color:#0F172A; }
   .btn { display:inline-block; background:#0F766E; color:#ffffff !important; padding:12px 22px; text-decoration:none; border-radius:8px; font-weight:700; font-size:14px; margin:8px 4px; }
-  .footer { background:#F1F5F9; padding:16px 20px; text-align:center; font-size:12px; color:#64748B; border-top:1px solid #E2E8F0; }
+  .footer { background:#F1F5F9; padding:16px 20px; text-align:center; font-size:11.5px; color:#64748B; border-top:1px solid #E2E8F0; line-height:1.5; }
 </style>
 </head>
 <body>
@@ -421,24 +435,26 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
       ${emailHighlight}
     </div>
 
-    <p>Whether you'd like to learn more, need a tune-up, or wish to schedule an appointment, reaching us is easy:</p>
+    <p>If you would like to learn more or schedule a consultation, you can reach us in whichever way is easiest for you:</p>
     <ul class="channels">
-      <li>📱 <strong>Text:</strong> Reply directly to our notification number</li>
+      <li>📱 <strong>Text:</strong> Reply directly to our clinic SMS line</li>
       <li>📧 <strong>Email:</strong> <a href="mailto:${companyEmail}?cc=${jasmelEmail}">${companyEmail}</a> or <a href="mailto:${jasmelEmail}">${jasmelEmail}</a></li>
       <li>🌐 <strong>Website:</strong> <a href="${clinicWebsite}">${clinicWebsite}</a></li>
-      <li>📞 <strong>Phone:</strong> Call us at ${clinicPhone} &mdash; or simply let us know and we will gladly call you at your preferred time!</li>
+      <li>📞 <strong>Phone:</strong> Call us at ${clinicPhone} &mdash; or reply and let us know if you prefer that we call you.</li>
     </ul>
 
     <div style="text-align:center; margin:24px 0 12px;">
       <a href="${clinicWebsite}" class="btn">Visit Our Website</a>
-      <a href="mailto:${companyEmail}?cc=${jasmelEmail}&subject=${encodeURIComponent(isReactivation ? 'New Protocols & Tune-Up Inquiry' : 'Thanksgiving Care Inquiry')}" class="btn" style="background:#2F62B5;">Email Us</a>
+      <a href="mailto:${companyEmail}?cc=${jasmelEmail}&subject=${encodeURIComponent(isReactivation ? 'Consultation & Care Options Inquiry' : 'Clinic Consultation Inquiry')}" class="btn" style="background:#2F62B5;">Email Our Office</a>
     </div>
 
-    <p>${isReactivation ? 'We look forward to seeing you soon and helping you feel your best!' : 'Wishing you and your family a restful, joyful, and healthy Thanksgiving holiday!'}</p>
+    <p>${isReactivation ? 'We look forward to hearing from you whenever the timing is right.' : 'Wishing you and your family a restful, healthy, and joyful holiday season!'}</p>
     <p style="margin-bottom:0;">Warmest regards,<br><strong>${clinicName} Team</strong></p>
   </div>
   <div class="footer">
-    ${clinicName} &bull; Confidential Patient Communication &bull; Reply STOP to opt out.
+    <strong>${clinicName}</strong> &bull; ${clinicAddress} &bull; ${clinicPhone}<br>
+    <em>Medical &amp; HIPAA Notice: This message is for general informational purposes only and does not constitute medical advice. Individual results vary; all treatments require an in-office clinical evaluation. Please do not reply with sensitive personal health information (PHI).</em><br>
+    To stop receiving clinic emails, <a href="mailto:${companyEmail}?subject=Unsubscribe">click here to unsubscribe</a> or reply UNSUBSCRIBE.
   </div>
 </div>
 </body>
