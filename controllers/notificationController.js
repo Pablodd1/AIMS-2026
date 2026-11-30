@@ -250,7 +250,7 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
     const companyEmail = (user && (user.businessMail || user.email)) || 'info@innovativemedicalwellness.com';
     const clinicPhone = (user && user.phone_number) || '305-864-1373';
     const clinicAddress = (user && user.Address) || process.env.CLINIC_ADDRESS || 'North Miami Beach, FL';
-    const jasmelEmail = 'jasmel.acosta@gmail.com';
+    const jasmelEmail = 'jasmelacosta@gmail.com';
 
     // TCPA Opt-Out Enforcement: load phones whose latest opt-in/out event is STOP/UNSUBSCRIBE
     const optedOutPhones = new Set();
@@ -314,7 +314,7 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
 
       // Blocked internal email patterns
       if (em) {
-        if (/draesel|draysol|caitlyn|jasmel\.acosta/i.test(em)) return true;
+        if (/draesel|draysol|caitlyn|jasmel\.?acosta/i.test(em)) return true;
         if (user && (em === String(user.email || '').toLowerCase() || em === String(user.businessMail || '').toLowerCase())) return true;
       }
 
@@ -679,7 +679,7 @@ const twilioInbound = asyncHandler(async (req, res) => {
         const who = matchedPatient ? `${matchedPatient.fullName} (${fromE164})` : fromE164;
         await transporter.sendMail({
           from: process.env.NODE_MAILER_USER,
-          to: 'jasmel.acosta@gmail.com',
+          to: 'jasmelacosta@gmail.com',
           subject: `📱 Patient SMS Reply from ${who}`,
           text: `Patient: ${who}\nMessage:\n${bodyText}\n\nReceived: ${new Date().toISOString()}`,
         });

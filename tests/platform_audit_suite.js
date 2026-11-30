@@ -284,7 +284,7 @@ async function test(name, fn) {
       assert.strictEqual(res.body.recipientCount, 1, 'Expected 1 deduplicated valid patient phone');
       assert.strictEqual(res.body.excludedStaffCount, 4, 'Expected 4 company/staff members to be blocked');
       assert.strictEqual(res.body.sampleRecipients[0].phone, '+13148137555');
-      assert.ok(res.body.sampleMessage.includes('jasmel.acosta@gmail.com'), 'Expected contact_email interpolation');
+      assert.ok(res.body.sampleMessage.includes('jasmelacosta@gmail.com'), 'Expected contact_email interpolation');
       assert.ok(res.body.sampleMessage.includes('Reply STOP to opt out.'), 'Expected TCPA opt-out footer');
     });
 
