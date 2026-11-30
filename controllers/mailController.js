@@ -9,22 +9,46 @@ const { appointmentComplete} = require('../Template/Appointments/appoitmentCompl
 const { appointmentReminder } = require('../Template/Appointments/appointmentReminder');
 const { innovativeGoogleReviewUrl } = require("../constants/global");
 const { contactTemplate } = require('../Template/agingBioHack/contact')
-const appMail = async (businessMail,appCode,userEmail,time,phone_number,clinicname,patient,website,address,pic,link,apptID) => {
-  try {
-    const transporter = nodemailer.createTransport({
+
+function getClinicMailer(businessMail, appCode, clinicLabel) {
+  const label = clinicLabel || process.env.CLINIC_NAME || 'Innovative Medical Wellness';
+  const replyTo = process.env.SMTP_REPLY_TO || 'info@innovativemedicalwellness.com';
+  if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
+    const port = Number(process.env.SMTP_PORT || 587);
+    return {
+      transporter: nodemailer.createTransport({
+        host: process.env.SMTP_HOST,
+        port,
+        secure: port === 465,
+        auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+      }),
+      from: process.env.SMTP_FROM || `"${label}" <info@innovativemedicalwellness.com>`,
+      replyTo,
+    };
+  }
+  const user = businessMail || process.env.NODE_MAILER_USER;
+  const pass = appCode || process.env.NODE_MAILER_PASS;
+  return {
+    transporter: nodemailer.createTransport({
       port: 465,
       host: "smtp.gmail.com",
       service: "Gmail",
-      auth: {
-        user: businessMail,
-        pass: appCode,
-      },
+      auth: { user, pass },
       secure: true,
-    });
+    }),
+    from: `"${label}" <${user}>`,
+    replyTo,
+  };
+}
+
+const appMail = async (businessMail,appCode,userEmail,time,phone_number,clinicname,patient,website,address,pic,link,apptID) => {
+  try {
+    const { transporter, from, replyTo } = getClinicMailer(businessMail, appCode, clinicname);
 
     const confirmLink = `https://www.aimedicalscriber.com/AppointmentConfirmation/${apptID}`
       await transporter.sendMail({
-        from: businessMail,
+        from,
+        replyTo,
         to: userEmail,
         subject: `Your Appointment is Confirmed`,
         html: appointmentCreated(time,phone_number,clinicname,patient,website,address,pic,link,confirmLink),
@@ -38,19 +62,11 @@ const appMail = async (businessMail,appCode,userEmail,time,phone_number,clinicna
 }
 const appCancel = async (businessMail,appCode,userEmail,time,number,website,clinic,name) => {
   try {
-    const transporter = nodemailer.createTransport({
-      port: 465,
-      host: "smtp.gmail.com",
-      service: "Gmail",
-      auth: {
-        user: businessMail,
-        pass: appCode,
-      },
-      secure: true,
-    });
+    const { transporter, from, replyTo } = getClinicMailer(businessMail, appCode, clinic);
 
     await transporter.sendMail({
-      from: businessMail,
+      from,
+      replyTo,
       to: userEmail,
       subject: `Appointment Cancellation`,
       html: appointmentCancelled(time,number,website,clinic,name),
@@ -63,19 +79,11 @@ const appCancel = async (businessMail,appCode,userEmail,time,number,website,clin
 }
 const appUpdate = async (businessMail,appCode,userEmail,newt,number,website,clinic,name) => {
   try {
-    const transporter = nodemailer.createTransport({
-      port: 465,
-      host: "smtp.gmail.com",
-      service: "Gmail",
-      auth: {
-        user: businessMail,
-        pass: appCode,
-      },
-      secure: true,
-    });
+    const { transporter, from, replyTo } = getClinicMailer(businessMail, appCode, clinic);
 
     await transporter.sendMail({
-      from: businessMail,
+      from,
+      replyTo,
       to: userEmail,
       subject: `Appointment Time`,
       html: appointmentUpdate(newt,number,website,clinic,name),
@@ -88,22 +96,14 @@ const appUpdate = async (businessMail,appCode,userEmail,newt,number,website,clin
 }
 const addPatient = async (businessMail,appCode,userEmail,link,name,number,clinic,website,address,clinicNumber) => {
   try {
-    const transporter = nodemailer.createTransport({
-      port: 465,
-      host: "smtp.gmail.com",
-      service: "Gmail",
-      auth: {
-        user: businessMail,
-        pass: appCode,
-      },
-      secure: true,
-    });
+    const { transporter, from, replyTo } = getClinicMailer(businessMail, appCode, clinic);
 
     
     if(clinic == "Icare" || clinic == "icare" || clinic == "Icare Mobile Medicine")
     {
       await transporter.sendMail({
-        from: businessMail,
+        from,
+        replyTo,
         to: userEmail,
         subject: `Welcome to ${clinic}`,
         html: addInstantPatientICare(link,name,clinic,number,website,address,clinicNumber),
@@ -112,7 +112,8 @@ const addPatient = async (businessMail,appCode,userEmail,link,name,number,clinic
     }else
     {
       await transporter.sendMail({
-        from: businessMail,
+        from,
+        replyTo,
         to: userEmail,
         subject: `Welcome to ${clinic}`,
         html: addInstantPatient(link,name,number,clinic,website,address,clinicNumber),
@@ -126,24 +127,16 @@ const addPatient = async (businessMail,appCode,userEmail,link,name,number,clinic
 }
 const onComplete = async (businessMail,appCode,userEmail,number, clinicname, patientName, website, address, pic) => {
   try {
-    const transporter = nodemailer.createTransport({
-      port: 465,
-      host: "smtp.gmail.com",
-      service: "Gmail",
-      auth: {
-        user: businessMail,
-        pass: appCode,
-      },
-      secure: true,
-    });
+    const { transporter, from, replyTo } = getClinicMailer(businessMail, appCode, clinicname);
 
     let googleUrl = ""
-    if(businessMail == "drjeffreydraesel@gmail.com")
+    if(businessMail == "drjeffreydraesel@gmail.com" || /innovative/i.test(String(clinicname || '')))
     {
       googleUrl = innovativeGoogleReviewUrl
     }
     await transporter.sendMail({
-      from: businessMail,
+      from,
+      replyTo,
       to: userEmail,
       subject: `Thank you for Visiting  ${clinicname}`,
       html: appointmentComplete(number, clinicname, patientName, website, address, pic, googleUrl),
@@ -162,19 +155,11 @@ const sendQrCodeToPatient = async (businessMail, appCode, link, userEmail) => {
     const base64Data = qrCodeDataUrl.replace(/^data:image\/png;base64,/, "");
     const imageBuffer = Buffer.from(base64Data, 'base64');
 
-    const transporter = nodemailer.createTransport({
-      port: 465,
-      host: "smtp.gmail.com",
-      service: "Gmail",
-      auth: {
-        user: businessMail,
-        pass: appCode,
-      },
-      secure: true,
-    });
+    const { transporter, from, replyTo } = getClinicMailer(businessMail, appCode);
 
     await transporter.sendMail({
-      from: businessMail,
+      from,
+      replyTo,
       to: userEmail,
       subject: `Your QR Code`,
       html: `<h1>Your QR Code</h1><p>Here is your QR Code:</p><img src="cid:qrcode" alt="QR Code" />`,
@@ -300,15 +285,10 @@ const sendInpectionDocumentToDoctor = async (buffer) => {
 
 const appointmentReminderMail = async (businessMail, appCode, userEmail, time, patient, clinicname, confirmLink) => {
   try {
-    const transporter = nodemailer.createTransport({
-      port: 465,
-      host: "smtp.gmail.com",
-      service: "Gmail",
-      auth: { user: businessMail, pass: appCode },
-      secure: true,
-    });
+    const { transporter, from, replyTo } = getClinicMailer(businessMail, appCode, clinicname);
     await transporter.sendMail({
-      from: businessMail,
+      from,
+      replyTo,
       to: userEmail,
       subject: `Appointment Reminder — ${time}`,
       html: appointmentReminder(time, patient, clinicname, confirmLink),
@@ -322,14 +302,8 @@ const appointmentReminderMail = async (businessMail, appCode, userEmail, time, p
 
 const clinicAlertMail = async (businessMail, appCode, to, subject, text) => {
   try {
-    const transporter = nodemailer.createTransport({
-      port: 465,
-      host: "smtp.gmail.com",
-      service: "Gmail",
-      auth: { user: businessMail, pass: appCode },
-      secure: true,
-    });
-    await transporter.sendMail({ from: businessMail, to, subject, text });
+    const { transporter, from, replyTo } = getClinicMailer(businessMail, appCode);
+    await transporter.sendMail({ from, replyTo, to, subject, text });
     return true
   } catch (error) {
     console.error('clinicAlertMail error:', error.message)
