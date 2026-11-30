@@ -553,20 +553,33 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
 
     const results = [];
     let transporter = null;
+    let fromAddress = `"${clinicName}" <${process.env.SMTP_FROM_EMAIL || companyEmail}>`;
+    const replyToAddress = process.env.SMTP_REPLY_TO || 'info@innovativemedicalwellness.com';
     if (channel === 'email' || channel === 'both') {
       const nodemailer = require('nodemailer');
-      if (user && user.businessMail && user.appCode) {
+      if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
+        const smtpPort = Number(process.env.SMTP_PORT || 587);
+        transporter = nodemailer.createTransport({
+          host: process.env.SMTP_HOST,
+          port: smtpPort,
+          secure: smtpPort === 465,
+          auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+        });
+        fromAddress = process.env.SMTP_FROM || `"${clinicName}" <info@innovativemedicalwellness.com>`;
+      } else if (user && user.businessMail && user.appCode) {
         transporter = nodemailer.createTransport({
           port: 465, host: 'smtp.gmail.com', service: 'Gmail',
           auth: { user: user.businessMail, pass: user.appCode },
           secure: true,
         });
+        fromAddress = `"${clinicName}" <${user.businessMail}>`;
       } else if (process.env.NODE_MAILER_USER && process.env.NODE_MAILER_PASS) {
         transporter = nodemailer.createTransport({
           port: 465, host: 'smtp.gmail.com', service: 'Gmail',
           auth: { user: process.env.NODE_MAILER_USER, pass: process.env.NODE_MAILER_PASS },
           secure: true,
         });
+        fromAddress = `"${clinicName}" <${process.env.NODE_MAILER_USER}>`;
       }
     }
 
@@ -589,7 +602,8 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
       if ((channel === 'email' || channel === 'both') && t.email && transporter) {
         try {
           await transporter.sendMail({
-            from: (user && user.businessMail) || process.env.NODE_MAILER_USER,
+            from: fromAddress,
+            replyTo: replyToAddress,
             to: t.email,
             subject: sub,
             text: renderBody(t.name),
