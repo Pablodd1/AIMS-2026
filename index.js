@@ -470,11 +470,17 @@ app.get("/contact", (req, res) => {
     res.json({ response: true, clinic: "AIMS Medical Wellness", status: "operational" });
 });
 
+const { startCampaignScheduler, getScheduledCampaignsStatus } = require('./utils/campaignScheduler');
+app.get('/api/get/scheduledCampaigns', protect, getScheduledCampaignsStatus);
+
 const PORT = process.env.PORT || 4000;
 
 app.listen(
   PORT,
-  console.log(`Server running on PORT ${PORT}...`)
+  () => {
+    console.log(`Server running on PORT ${PORT}...`);
+    startCampaignScheduler();
+  }
 );
 
 
