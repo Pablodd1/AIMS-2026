@@ -9,10 +9,29 @@ const { appointmentComplete} = require('../Template/Appointments/appoitmentCompl
 const { appointmentReminder } = require('../Template/Appointments/appointmentReminder');
 const { innovativeGoogleReviewUrl } = require("../constants/global");
 const { contactTemplate } = require('../Template/agingBioHack/contact')
+const { sendViaBrevoApi } = require('../utils/brevoMailer');
 
 function getClinicMailer(businessMail, appCode, clinicLabel) {
   const label = clinicLabel || process.env.CLINIC_NAME || 'Innovative Medical Wellness';
   const replyTo = process.env.SMTP_REPLY_TO || 'info@innovativemedicalwellness.com';
+  if (process.env.BREVO_API_KEY) {
+    return {
+      transporter: {
+        sendMail: (opts) => sendViaBrevoApi({
+          to: opts.to,
+          subject: opts.subject,
+          html: opts.html,
+          text: opts.text,
+          senderName: label,
+          senderEmail: process.env.SMTP_FROM_EMAIL || 'info@innovativemedicalwellness.com',
+          replyToEmail: opts.replyTo || replyTo,
+          attachments: opts.attachments,
+        }),
+      },
+      from: process.env.SMTP_FROM || `"${label}" <info@innovativemedicalwellness.com>`,
+      replyTo,
+    };
+  }
   if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
     const port = Number(process.env.SMTP_PORT || 587);
     return {

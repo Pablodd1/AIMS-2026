@@ -3,6 +3,7 @@ const User = require('../models/User')
 const Appointment = require('../models/Appointment')
 const Patient = require('../models/Patients')
 const { sendMessage } = require('./Twilio/twilio');
+const { sendViaBrevoApi } = require('../utils/brevoMailer');
 let ActivityLog = null;
 try { ActivityLog = require('../models/ActivityLog'); } catch (_) {}
 
@@ -598,18 +599,31 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
         }
       }
 
-      // Email Delivery
-      if ((channel === 'email' || channel === 'both') && t.email && transporter) {
+      // Email Delivery (Brevo API primary -> Custom SMTP -> Gmail fallback)
+      if ((channel === 'email' || channel === 'both') && t.email) {
         try {
-          await transporter.sendMail({
-            from: fromAddress,
-            replyTo: replyToAddress,
-            to: t.email,
-            subject: sub,
-            text: renderBody(t.name),
-            html: renderHtml(t.name),
-          });
-          emailSent = true;
+          if (process.env.BREVO_API_KEY) {
+            await sendViaBrevoApi({
+              to: t.email,
+              subject: sub,
+              text: renderBody(t.name),
+              html: renderHtml(t.name),
+              senderName: clinicName,
+              senderEmail: process.env.SMTP_FROM_EMAIL || 'info@innovativemedicalwellness.com',
+              replyToEmail: replyToAddress,
+            });
+            emailSent = true;
+          } else if (transporter) {
+            await transporter.sendMail({
+              from: fromAddress,
+              replyTo: replyToAddress,
+              to: t.email,
+              subject: sub,
+              text: renderBody(t.name),
+              html: renderHtml(t.name),
+            });
+            emailSent = true;
+          }
         } catch (e) {
           error = (error ? error + '; ' : '') + 'Email error: ' + e.message;
         }
