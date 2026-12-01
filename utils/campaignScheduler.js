@@ -170,7 +170,8 @@ async function runScheduledCampaignJob(job) {
 }
 
 async function checkAndRunDueCampaigns() {
-  if (process.env.DISABLE_CAMPAIGN_SCHEDULER === 'true') return [];
+  // EMERGENCY KILL-SWITCH: Auto-scheduler is OFF by default until explicitly enabled AND verified
+  if (process.env.ENABLE_CAMPAIGN_SCHEDULER !== 'true' || process.env.DISABLE_CAMPAIGN_SCHEDULER === 'true') return [];
   const miamiNow = getMiamiNow();
   const outcomes = [];
   for (const job of SCHEDULED_CAMPAIGNS) {
