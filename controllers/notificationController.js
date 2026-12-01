@@ -344,7 +344,7 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
     } else {
       const pats = await Patient.find({ doc_id: req.user })
         .select('fullName email phoneNumber visitDates updatedAt createdAt')
-        .limit(300)
+        .limit(1000)
         .lean();
       const now = Date.now();
       const filtered = pats.filter((p) => {
@@ -379,7 +379,7 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
       }));
     }
 
-    // Deduplicate by normalized phone (or email when phone is absent) and cap batch at 100 per call
+    // Deduplicate by normalized phone (or email when phone is absent) and cap batch at 1000 per call
     const seen = new Set();
     const deduped = [];
     for (const t of targets) {
@@ -387,7 +387,7 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
       if (!key || seen.has(key)) continue;
       seen.add(key);
       deduped.push(t);
-      if (deduped.length >= 100) break;
+      if (deduped.length >= 1000) break;
     }
 
     const renderBody = (name) => finalTemplate

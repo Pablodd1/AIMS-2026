@@ -81,18 +81,23 @@ function isJobDue(job, miamiNow) {
 async function resolveClinicOwnerId() {
   if (process.env.CAMPAIGN_OWNER_USER_ID) return process.env.CAMPAIGN_OWNER_USER_ID;
   const owner = await User.findOne({
-    $or: [
-      { email: /drjeffreydraesel/i },
-      { clinicName: /innovative/i },
-    ],
+    email: /^drjeffreydraesel@gmail\.com$/i,
   }).select('_id').lean().catch(() => null);
   if (owner && owner._id) return String(owner._id);
-  const firstUser = await User.findOne({}).select('_id').lean().catch(() => null);
+  const byClinic = await User.findOne({
+    clinicName: /innovative/i,
+    email: { $not: /\.old\./i },
+  }).select('_id').lean().catch(() => null);
+  if (byClinic && byClinic._id) return String(byClinic._id);
+  const firstUser = await User.findOne({ email: { $not: /\.old\./i } }).select('_id').lean().catch(() => null);
   return firstUser ? String(firstUser._id) : null;
 }
 
+const inFlightKeys = new Set();
+
 async function runScheduledCampaignJob(job) {
   if (!ActivityLog || typeof ActivityLog.findOne !== 'function') return { skipped: true, reason: 'No ActivityLog' };
+  if (inFlightKeys.has(job.key)) return { skipped: true, reason: 'In flight' };
 
   const alreadySent = await ActivityLog.findOne({
     action: 'scheduled_campaign_sent',
@@ -103,33 +108,48 @@ async function runScheduledCampaignJob(job) {
   const ownerId = await resolveClinicOwnerId();
   if (!ownerId) return { skipped: true, reason: 'No clinic owner user found' };
 
-  // Record lock BEFORE sending so concurrent ticks never double-send
-  await ActivityLog.create({
-    userId: ownerId,
-    action: 'scheduled_campaign_sent',
-    details: { scheduleKey: job.key, campaignId: job.campaignId, title: job.title, status: 'dispatching', startedAt: new Date().toISOString() },
-  }).catch(() => {});
-
-  // Invoke sendSmsCampaign using a lightweight mock req/res
+  inFlightKeys.add(job.key);
   let resultPayload = null;
-  const mockReq = {
-    user: ownerId,
-    body: {
-      campaignId: job.campaignId,
-      audience: job.audience,
-      channel: job.channel,
-      emailSubject: job.emailSubject,
-      message: job.message,
-      dryRun: false,
-    },
-  };
-  const mockRes = {
-    statusCode: 200,
-    status(c) { this.statusCode = c; return this; },
-    json(data) { resultPayload = data; return this; },
-  };
+  try {
+    // Invoke sendSmsCampaign using a lightweight mock req/res
+    const mockReq = {
+      user: ownerId,
+      body: {
+        campaignId: job.campaignId,
+        audience: job.audience,
+        channel: job.channel,
+        emailSubject: job.emailSubject,
+        message: job.message,
+        dryRun: false,
+      },
+    };
+    const mockRes = {
+      statusCode: 200,
+      status(c) { this.statusCode = c; return this; },
+      json(data) { resultPayload = data; return this; },
+    };
 
-  await sendSmsCampaign(mockReq, mockRes);
+    await sendSmsCampaign(mockReq, mockRes);
+
+    // Only persist the idempotency lock if recipients actually matched (> 0)
+    if (resultPayload && resultPayload.response && resultPayload.recipientCount > 0) {
+      await ActivityLog.create({
+        userId: ownerId,
+        action: 'scheduled_campaign_sent',
+        details: {
+          scheduleKey: job.key,
+          campaignId: job.campaignId,
+          title: job.title,
+          recipientCount: resultPayload.recipientCount,
+          sentCount: resultPayload.sentCount,
+          failedCount: resultPayload.failedCount,
+          completedAt: new Date().toISOString(),
+        },
+      }).catch(() => {});
+    }
+  } finally {
+    inFlightKeys.delete(job.key);
+  }
 
   // Email delivery receipt to Jasmel via Brevo API
   if (process.env.BREVO_API_KEY) {
