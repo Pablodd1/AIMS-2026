@@ -662,10 +662,8 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
  * POST /api/post/twilioInbound
  */
 const twilioInbound = asyncHandler(async (req, res) => {
-  if (process.env.AIMS_OUTBOUND_DISABLED === "true") {
-    console.log('[AIMS] inbound webhook muted - no auto-reply sent');
-    return res.type('text/xml').send('<Response></Response>');
-  }
+  // Kill switch mutes the REPLY only - opt-out/resubscribe records must still persist
+  const muted = process.env.AIMS_OUTBOUND_DISABLED === "true";
   try {
     const fromRaw = (req.body && (req.body.From || req.body.from)) || '';
     const bodyText = String((req.body && (req.body.Body || req.body.body)) || '').trim();
@@ -719,6 +717,10 @@ const twilioInbound = asyncHandler(async (req, res) => {
     }
 
     res.set('Content-Type', 'text/xml');
+    if (muted) {
+      console.log('[AIMS] inbound reply muted - no auto-reply sent');
+      return res.send('<Response></Response>');
+    }
     if (isOptOut) {
       return res.send('<Response><Message>You have been unsubscribed from Innovative Medical Wellness text messages. Reply START to resubscribe.</Message></Response>');
     }
