@@ -5,6 +5,16 @@ const { getRecentUsers,adminLogin , fetchAllDoctors, fetchAllAdmins,fecthDemoAcc
 const { createAppointment , getbyDateAppointment , delAppointment , editAppTime , calenderDates , changeStatus, filterAppointments,userResponseFromEmail,appointmentReport,allAppointments,triggerAppointmentReminders} = require('./controllers/appointmentController')
 const {sendFeedBack , fetchFeedBack , deleteFeedBackById } = require('./controllers/feedbackController')
 require("dotenv").config();
+
+// Global outbound email kill switch - stub nodemailer so every SMTP path is muted
+if (process.env.AIMS_OUTBOUND_DISABLED === "true") {
+  console.log("[AIMS] OUTBOUND KILL SWITCH ACTIVE - all SMS and email muted");
+  const _nodemailer = require("nodemailer");
+  _nodemailer.createTransport = () => ({
+    sendMail: async (o) => { console.log("[AIMS] outbound email BLOCKED ->", o && o.to); return { response: "blocked:AIMS_OUTBOUND_DISABLED", messageId: "blocked" }; },
+    verify: async () => true,
+  });
+}
 const { mountLocalStorage } = require("./controllers/localstorage");
 const { speechToTextForm ,patientDataToSummary , speechToTextFormWithOcr, extractPatientDataFromImage, downloadNoteAsAudio, validateRedFlags, suggestTreatment, extractDxCptCodes, generateNoteWithHistory, runQualityCheck, translateToEnglish, translateNote, interpretCommand, voiceAssistant, generateReportFromAudioFile, extractIntakeEntities, getNoteTemplate, saveNoteTemplate, preSignAudit } = require('./controllers/openaiController')
 const { getRealtimeToken } = require('./controllers/voiceRealtimeController')

@@ -4,6 +4,10 @@
  * "Innovative Medical Wellness <info@innovativemedicalwellness.com>" without needing separate SMTP credentials.
  */
 async function sendViaBrevoApi({ to, subject, html, text, senderName, senderEmail, replyToEmail, attachments }) {
+  if (process.env.AIMS_OUTBOUND_DISABLED === "true") {
+    console.log('[AIMS] outbound email BLOCKED ->', to);
+    return { ok: false, blocked: true, reason: 'AIMS_OUTBOUND_DISABLED' };
+  }
   const apiKey = process.env.BREVO_API_KEY;
   if (!apiKey) {
     throw new Error('BREVO_API_KEY is not configured');

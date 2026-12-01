@@ -662,6 +662,10 @@ const sendSmsCampaign = asyncHandler(async (req, res) => {
  * POST /api/post/twilioInbound
  */
 const twilioInbound = asyncHandler(async (req, res) => {
+  if (process.env.AIMS_OUTBOUND_DISABLED === "true") {
+    console.log('[AIMS] inbound webhook muted - no auto-reply sent');
+    return res.type('text/xml').send('<Response></Response>');
+  }
   try {
     const fromRaw = (req.body && (req.body.From || req.body.from)) || '';
     const bodyText = String((req.body && (req.body.Body || req.body.body)) || '').trim();

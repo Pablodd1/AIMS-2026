@@ -1,6 +1,12 @@
 
 const sendMessage = async(msg,to)=>{
 
+  // Global outbound kill switch - blocks every SMS path in AIMS
+  if (process.env.AIMS_OUTBOUND_DISABLED === "true") {
+    console.log('[AIMS] outbound SMS BLOCKED ->', to);
+    return false;
+  }
+
     // jeeffrey 
     // const authToken = '98fa428842a5e94d275808105daa6378';
     // const accountSid = 'AC80571de3c2b43adccaaa358897b336db';
