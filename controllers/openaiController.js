@@ -54,7 +54,7 @@ function extractArrayKey(data) {
 async function extractAnswers(text){
     try {
         const response = await openai.chat.completions.create({
-            model: "gpt-4",
+            model: "gpt-4o-mini",
             temperature: 0,
             messages: [
                 {
