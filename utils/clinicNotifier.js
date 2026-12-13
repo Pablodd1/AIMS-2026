@@ -50,14 +50,14 @@ async function notifyClinicAppointmentEvent({ eventType, patientName, phone, app
     .filter(Boolean);
   if (process.env.BREVO_API_KEY && alertEmails.length) {
     try {
-      await sendViaBrevoApi({
+      const r = await sendViaBrevoApi({
         to: alertEmails,
         subject: `${title} — ${who} (${apptTime || ''})`,
         text: summary,
         senderName: 'AIMS Clinic Alerts',
         senderEmail: process.env.SMTP_FROM_EMAIL || 'info@innovativemedicalwellness.com',
       });
-      out.email = 'sent';
+      out.email = r && r.ok ? 'sent' : ((r && r.blocked) ? 'blocked:AIMS_OUTBOUND_DISABLED' : 'skipped');
     } catch (e) {
       out.email = `failed: ${e.message}`;
     }
@@ -70,10 +70,11 @@ async function notifyClinicAppointmentEvent({ eventType, patientName, phone, app
   const targets = [...new Set(rawPhones.map(toE164).filter(Boolean))];
   if (targets.length) {
     try {
+      let sent = 0;
       for (const ph of targets.slice(0, 3)) {
-        await sendMessage(summary, ph);
+        if (await sendMessage(summary, ph)) sent += 1;
       }
-      out.sms = 'sent';
+      out.sms = sent ? 'sent' : (process.env.AIMS_OUTBOUND_DISABLED === 'true' ? 'blocked:AIMS_OUTBOUND_DISABLED' : 'skipped');
     } catch (e) {
       out.sms = `failed: ${e.message}`;
     }
