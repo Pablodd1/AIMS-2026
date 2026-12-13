@@ -32,6 +32,7 @@ function appointmentReminder(time, patientName, clinicname, confirmLink) {
         <a href="${confirmLink}" class="button confirm-button">Confirm</a>
         <a href="${confirmLink}" class="button resched-button">Reschedule</a>
         <a href="${confirmLink}" class="button cancel-button">Cancel</a>
+        <a href="tel:3058641373" class="button" style="background-color:#0F172A;">📞 Call Office</a>
       </p>
       <p class="muted">All buttons open the same secure page where you choose the action.<br>
       Prefer to talk to us? Call 305-864-1373.</p>

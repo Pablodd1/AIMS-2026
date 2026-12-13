@@ -86,14 +86,17 @@ function appointmentCreated(time, number, clinicname, patientName, website, addr
         <p>Dear ${patientName},</p>
         <p>Your appointment at ${clinicname} is confirmed for <strong>${time}</strong>. Please complete your intake form before your visit using the following link:</p>
   
-        <a href="${link}" class="button">Click to redirect to patient form</a>
-  
-        <p>We look forward to seeing you! If you need to reschedule, please contact us at ${number}. You can also visit our website at ${website}</p>
-  
-        <p>Best regards,</p>
-        <p>The ${clinicname} Team</p>
-  
-        <a href="${confirmLink}" class="button confirm-button">Confirm Appointment</a>
+        <a href="${link}" class="button" style="background-color:#0F766E;color:#ffffff;">Complete Intake Form</a>
+
+        <p>We look forward to seeing you! Need to confirm, reschedule, cancel, or call us directly?</p>
+
+        <p>Best regards,<br>The ${clinicname} Team</p>
+
+        <div style="margin-top:14px;">
+          <a href="${confirmLink}" class="button confirm-button">Confirm Appointment</a>
+          <a href="${confirmLink}" class="button" style="background-color:#4F46E5;color:#ffffff;">Reschedule / Cancel</a>
+          <a href="tel:3058641373" class="button" style="background-color:#0F172A;color:#ffffff;">📞 Call Office (305-864-1373)</a>
+        </div>
       </div>
     </div>
   </body>

@@ -411,22 +411,33 @@ const userResponseFromEmail = asyncHandler(async (req,res)=>{
             
     }else{
 
-            const { appId ,  status, rescheduleRequested } = req.body
+            const { appId ,  status, rescheduleRequested, note } = req.body
             if (!appId) return res.send(false)
+
+            const { notifyClinicAppointmentEvent } = require('../utils/clinicNotifier');
+            const User = require('../models/User');
 
             if (rescheduleRequested) {
                 const appt = await Appointment.findOne({_id:appId})
                 if (!appt) return res.send(false)
                 await Appointment.updateOne({_id:appId},{ $set:{ rescheduleRequested:true, rescheduleRequestedAt:new Date(), confirmation_status:'rescheduled', confirmed_at:new Date() } })
-                // best-effort clinic alert — never fail the patient response because of it
                 try {
-                    const patientInfo = appt.patientID ? await Patient.findOne({_id:appt.patientID}).select('fullName phoneNumber').catch(()=>null) : null
+                    const [patientInfo, docInfo] = await Promise.all([
+                        appt.patientID ? Patient.findOne({_id:appt.patientID}).select('fullName phoneNumber').catch(()=>null) : null,
+                        appt.doctorID ? User.findOne({_id:appt.doctorID}).select('notificationPhones phone_number').catch(()=>null) : null
+                    ]);
                     const who = (patientInfo && patientInfo.fullName) || appt.name || 'A patient'
                     const phone = (patientInfo && patientInfo.phoneNumber) || ''
-                    const to = process.env.CLINIC_ALERT_EMAIL || process.env.NODE_MAILER_USER
-                    if (to) await clinicAlertMail(process.env.NODE_MAILER_USER, process.env.NODE_MAILER_PASS, to,
-                        `Reschedule request — ${who} (${appt.time})`,
-                        `Patient requested to reschedule.\n\nPatient: ${who}\nPhone: ${phone}\nAppointment: ${appt.time}\nChart: https://aimedicalscriber.com/PatientFich/${appt.patientID}\n\nOpen AIMS to call and rebook.`)
+                    await notifyClinicAppointmentEvent({
+                        eventType: 'reschedule',
+                        patientName: who,
+                        phone,
+                        apptTime: appt.time,
+                        patientId: appt.patientID,
+                        apptId: appId,
+                        note: note ? String(note).slice(0, 300) : '',
+                        clinicNotificationPhones: (docInfo && docInfo.notificationPhones) || []
+                    });
                 } catch(e) { console.error('reschedule alert failed:', e.message) }
                 return res.json({response:true, msg:'Reschedule requested'})
             }
@@ -435,7 +446,24 @@ const userResponseFromEmail = asyncHandler(async (req,res)=>{
             const confirmPatch = status === 'Scheduled'
                 ? { confirmation_status: 'confirmed', confirmed_at: new Date() }
                 : (status === 'Cancelled' ? { confirmation_status: 'cancelled' } : {});
-            await Appointment.updateOne({_id:appId},{ $set: { status, ...confirmPatch } })
+            const appt = await Appointment.findOneAndUpdate({ _id: appId }, { $set: { status, ...confirmPatch } }, { new: true }).catch(() => null);
+            try {
+                if (appt && (status === 'Scheduled' || status === 'Cancelled')) {
+                    const [patientInfo, docInfo] = await Promise.all([
+                        appt.patientID ? Patient.findOne({_id:appt.patientID}).select('fullName phoneNumber').catch(()=>null) : null,
+                        appt.doctorID ? User.findOne({_id:appt.doctorID}).select('notificationPhones phone_number').catch(()=>null) : null
+                    ]);
+                    await notifyClinicAppointmentEvent({
+                        eventType: status === 'Scheduled' ? 'confirmed' : 'cancelled',
+                        patientName: (patientInfo && patientInfo.fullName) || appt.name || 'A patient',
+                        phone: (patientInfo && patientInfo.phoneNumber) || '',
+                        apptTime: appt.time,
+                        patientId: appt.patientID,
+                        apptId: appId,
+                        clinicNotificationPhones: (docInfo && docInfo.notificationPhones) || []
+                    });
+                }
+            } catch (e) { console.error('confirm/cancel alert failed:', e.message); }
             return res.send(true)
             
         
