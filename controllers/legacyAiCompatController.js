@@ -182,17 +182,31 @@ const testingNewReportMethod = asyncHandler(async (req, res) => {
 const getTranscription = asyncHandler(async (req, res) => {
     if (!req.file) return res.json({ response: false, msg: 'File not uploaded.' })
     try {
+        const prompt = (typeof (req.body || {}).prompt === 'string' && req.body.prompt.trim())
+            ? String(req.body.prompt).trim().slice(-400)
+            : undefined
         const transcription = await openai.audio.transcriptions.create({
             file: await audioFileParam(req.file),
             model: TRANSCRIBE_MODEL,
             // Live chunks pass the transcript tail as prompt for word/term continuity.
             // No default prompt: uploads may be Spanish — an English prompt can make the
             // model translate instead of transcribe.
-            prompt: (typeof (req.body || {}).prompt === 'string' && req.body.prompt.trim())
-                ? String(req.body.prompt).trim().slice(-400)
-                : undefined,
+            prompt,
         })
-        return res.json({ response: true, msg: 'transcription generated', transcription: removeNewlinesAndPlus(transcription.text) })
+        const text = removeNewlinesAndPlus(transcription.text)
+        // ponytail: whisper echoes the prompt on near-silent chunks — once "It's good." lands
+        // in the transcript it feeds back forever. If the output only repeats words already at
+        // the end of the transcript, return a blank result (the transcript already has them).
+        const norm = (s) => String(s || '').toLowerCase().replace(/[^\w\s']/g, '').replace(/\s+/g, ' ').trim()
+        const nText = norm(text)
+        const nTail = norm(prompt)
+        const isEcho = !!nTail && (nTail.endsWith(nText) || (nText && nText.endsWith(nTail)))
+        if (!nText || isEcho) {
+            if (isEcho) console.log('getTranscription: echo chunk dropped')
+            // ' ' not '' — the client treats an empty transcription as a failure and retries/toasts.
+            return res.json({ response: true, msg: 'transcription generated', transcription: ' ' })
+        }
+        return res.json({ response: true, msg: 'transcription generated', transcription: text })
     } catch (e) {
         const errorMsg = e.error ? e.error.message : e.message
         console.error('getTranscription:', errorMsg)
