@@ -82,85 +82,113 @@ let { patientID , time ,number,clinicname,businessMail,
  } = req.body;
     if (!patientID) {
         // mongoose strips undefined filter keys -> findOne({_id:undefined}) would match the FIRST patient
-        return res.json({ success:false, msg: 'patientID is required' });
+        return res.json({ success:false, msg: 'Please select a patient before scheduling.' });
     }
-    let patientInfo
-    let link 
-    let msg =""
-    let newAppointment 
+    if (!time || !String(time).trim()) {
+        return res.json({ success:false, msg: 'Please select a date and time for the appointment.' });
+    }
+    const parsedTime = new Date(time);
+    if (isNaN(parsedTime.getTime())) {
+        return res.json({ success:false, msg: 'Invalid appointment date/time format. Please pick a valid date and time.' });
+    }
+    const tz = userTimezone || 'America/New_York';
+    let patientInfo;
+    let link;
+    let msg = "";
+    let newAppointment;
  try
  {  
-    
         patientInfo = await Patient.findOne({_id:patientID})
-        if(patientInfo)
+        if(!patientInfo)
         {
-            if(!patientInfo.email){
-                emailChecked = false;
-            }
-
-            if(!patientInfo.phoneNumber){
-                smsChecked   = false; 
-            }
-
-            // Duplicate guard: check if appointment already exists for this patient today
-            const todayPrefix = time ? time.toString().slice(0, 10) : new Date().toISOString().slice(0, 10);
-            const existingToday = await Appointment.findOne({
-                patientID,
-                doctorID: req.user,
-                time: { $regex: `^${todayPrefix}`, $options: 'i' }
-            });
-            if(existingToday){
-                return res.json({success:true, msg:"Appointment already exists for today", appointment: existingToday});
-            }
-        
-            newAppointment =  await Appointment.create({
-                patientID,
-                doctorID:req.user,
-                email:patientInfo.email || 'N/A',
-                name:patientInfo.fullName,
-                reminder:getOriginalAndReminderDates(time).reminderDate,
-                time:userInpuDateintoReadableFormat(time,userTimezone),
-                userTimezone
-            })
-
-            const doctorDetails = await User.findOne({_id:req.user})
-            link = `https://www.aimedicalscriber.com/updatePatient/${patientID}`
-            if(doctorDetails.email === "kmcneal@awclinics.com"){
-                link = `https://www.aimedicalscriber.com/americare`
-            }
-
-             const confirmLink = `https://www.aimedicalscriber.com/AppointmentConfirmation/${newAppointment._id}`
-            if(clinicname == "Icare" || clinicname == "icare" || clinicname == "Icare Mobile Medicine")
-            {
-                 msg = `Hi ${patientInfo.fullName},\n\nYour appointment is confirmed for ${newAppointment.time}.\n\nPlease complete the intake form ahead of time using this link: ${link}.\n\nThe form is voice-to-text enabled and works on both your phone and computer.\n\nCall us at ${number} if you need to reschedule.\n\nAddress: ${address}\nVisit us at: ${website}\nTo opt out, reply STOP.\nConfirm your appointment using this -> link\n${confirmLink} `;
-
-            }else{
-                 msg = `Hi ${patientInfo.fullName},\nYour appointment is confirmed for ${newAppointment.time}.\nTo make your visit smoother, if you haven't filled out the intake form, please complete it in advance using this link: ${link}.\nThe form supports multiple languages and allows you to use voice-to-text technology to fill it out using your voice. You can complete it from your phone or computer.\nAddress: ${address}\nVisit us at: ${website}\nCall: ${number}\n\nIf you need to reschedule.\nTo opt-out, reply STOP.\nConfirm your appointment using this -> link\n${confirmLink}`;
-            }
-            return res.json({success:true,msg:"Appointment scheduled"});
-        }else{
-            return res.json({success:false,msg:"Facing issues. Please try again later"});
+            return res.json({success:false,msg:"Selected patient was not found. Please refresh and try again."});
         }
+
+        if(!patientInfo.email){
+            emailChecked = false;
+        }
+
+        if(!patientInfo.phoneNumber){
+            smsChecked   = false; 
+        }
+
+        // Duplicate guard: check if appointment already exists for this patient today
+        const formattedTime = userInpuDateintoReadableFormat(time, tz);
+        const todayPrefix = formattedTime ? formattedTime.toString().slice(0, 10) : new Date().toISOString().slice(0, 10);
+        const existingToday = await Appointment.findOne({
+            patientID,
+            doctorID: req.user,
+            time: { $regex: `^${todayPrefix}`, $options: 'i' }
+        });
+        if(existingToday){
+            return res.json({success:true, msg:"Appointment already exists for this date", appointment: existingToday});
+        }
+    
+        newAppointment = await Appointment.create({
+            patientID,
+            doctorID:req.user,
+            email:patientInfo.email || 'N/A',
+            name:patientInfo.fullName,
+            reminder:getOriginalAndReminderDates(time).reminderDate,
+            time:formattedTime,
+            userTimezone: tz
+        })
+
+        const doctorDetails = await User.findOne({_id:req.user})
+        link = `https://www.aimedicalscriber.com/updatePatient/${patientID}`
+        if(doctorDetails && doctorDetails.email === "kmcneal@awclinics.com"){
+            link = `https://www.aimedicalscriber.com/americare`
+        }
+
+        const confirmLink = `https://www.aimedicalscriber.com/AppointmentConfirmation/${newAppointment._id}`
+        if(clinicname == "Icare" || clinicname == "icare" || clinicname == "Icare Mobile Medicine")
+        {
+             msg = `Hi ${patientInfo.fullName},\n\nYour appointment is confirmed for ${newAppointment.time}.\n\nPlease complete the intake form ahead of time using this link: ${link}.\n\nThe form is voice-to-text enabled and works on both your phone and computer.\n\nCall us at ${number} if you need to reschedule.\n\nAddress: ${address}\nVisit us at: ${website}\nTo opt out, reply STOP.\nConfirm your appointment using this -> link\n${confirmLink} `;
+
+        }else{
+             msg = `Hi ${patientInfo.fullName},\nYour appointment is confirmed for ${newAppointment.time}.\nTo make your visit smoother, if you haven't filled out the intake form, please complete it in advance using this link: ${link}.\nThe form supports multiple languages and allows you to use voice-to-text technology to fill it out using your voice. You can complete it from your phone or computer.\nAddress: ${address}\nVisit us at: ${website}\nCall: ${number}\n\nIf you need to reschedule.\nTo opt-out, reply STOP.\nConfirm your appointment using this -> link\n${confirmLink}`;
+        }
+
+        if (smsChecked && patientInfo.phoneNumber) {
+            Promise.resolve(sendMessage(msg, patientInfo.phoneNumber)).catch(err => {
+                console.error('[createAppointment] sms failed:', err && err.message ? err.message : err);
+            });
+        }
+
+        if (emailChecked && patientInfo.email) {
+            try {
+                const useDefaultMailer = !businessMail || !appCode;
+                Promise.resolve(
+                    appMail(
+                        useDefaultMailer ? process.env.NODE_MAILER_USER : businessMail,
+                        useDefaultMailer ? process.env.NODE_MAILER_PASS : appCode,
+                        patientInfo.email,
+                        newAppointment.time,
+                        number,
+                        clinicname,
+                        patientInfo.fullName,
+                        website,
+                        address,
+                        pic,
+                        link,
+                        newAppointment._id
+                    )
+                ).catch(err => {
+                    console.error('[createAppointment] email failed:', err && err.message ? err.message : err);
+                });
+            } catch (mailErr) {
+                console.error('[createAppointment] email dispatch error:', mailErr && mailErr.message ? mailErr.message : mailErr);
+            }
+        }
+
+        return res.json({success:true,msg:"Appointment scheduled", appointment: newAppointment});
     }catch(e)
     {
-        return res.json({success:false,msg:"Facing issues. Please try again later"});
-    }finally{
-            if(smsChecked)
-            {
-                sendMessage(msg,patientInfo.phoneNumber).catch(e => { console.error('changeStatus sms failed:', e.message); notified.sms = 'failed'; });
-            }
-
-            if(emailChecked)
-            {
-
-        
-            if(businessMail=="" || appCode == "")
-            {
-                    appMail(process.env.NODE_MAILER_USER,process.env.NODE_MAILER_PASS,patientInfo.email,newAppointment.time,number,clinicname,patientInfo.fullName,website,address,pic,link,newAppointment._id)
-            }else{
-                    appMail(businessMail,appCode,patientInfo.email,newAppointment.time,number,clinicname,patientInfo.fullName,website,address,pic,link,newAppointment._id)
-            }
-        }
+        console.error('[createAppointment] error:', e && e.message ? e.message : e);
+        const detail = e && e.name === 'CastError'
+            ? 'Invalid patient selection. Please re-select the patient and try again.'
+            : 'Facing issues scheduling appointment. Please check patient, date, and time and try again.';
+        return res.json({success:false,msg:detail});
     }
 })
 const getbyDateAppointment = asyncHandler(async (req,res)=>{
