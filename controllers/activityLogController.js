@@ -4,11 +4,26 @@ const ActivityLog = require('../models/ActivityLog');
 const ALLOWED = ['voice', 'mouse', 'text', 'navigation', 'login', 'logout', 'other'];
 
 // POST /api/post/activityLog  { events: [{actionType, detail, path}] }
+// ponytail: per-user throttle for noisy 'mouse' events (in-memory, resets hourly); a stuck tab once flooded 2.4M rows in 2 days and filled the Atlas M0 quota. Full throttle = per-user counters in Redis if ever needed.
+const mouseBudget = new Map(); // user -> { minute: 0, count: 0 }
+const MOUSE_PER_MIN = 30;
+
 const logActivity = asyncHandler(async (req, res) => {
   const events = Array.isArray(req.body && req.body.events) ? req.body.events.slice(0, 50) : [];
   if (!events.length) return res.json({ response: true, inserted: 0 });
+  const uid = String(req.user);
+  const nowMin = Math.floor(Date.now() / 60000);
+  let budget = mouseBudget.get(uid);
+  if (!budget || budget.minute !== nowMin) { budget = { minute: nowMin, count: 0 }; mouseBudget.set(uid, budget); }
   const rows = events
-    .filter((e) => e && ALLOWED.includes(e.actionType))
+    .filter((e) => {
+      if (!e || !ALLOWED.includes(e.actionType)) return false;
+      if (e.actionType === 'mouse') {
+        if (budget.count >= MOUSE_PER_MIN) return false;
+        budget.count += 1;
+      }
+      return true;
+    })
     .map((e) => ({
       user: String(req.user),
       actionType: e.actionType,
