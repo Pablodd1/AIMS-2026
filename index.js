@@ -336,7 +336,7 @@ app.post('/api/post/clinicalBrainstorm', protect, clinicalBrainstorm)
 // audio->text, lab interpreter, voice intake 2.0. Old service used the retired
 // OpenAI Assistants API; reimplemented on chat.completions in one controller.
 const legacyAi = require('./controllers/legacyAiCompatController')
-const { keepChunk, saveScribeDraft, getScribeDraft, uploadScribeAudio } = require('./controllers/scribeController')
+const { saveScribeDraft, getScribeDraft, uploadScribeAudio } = require('./controllers/scribeController')
 app.get('/api/create/thread', legacyAi.createThread)
 app.post('/api/create/message', legacyAi.createMessage)
 app.post('/api/create/run', legacyAi.createRun)

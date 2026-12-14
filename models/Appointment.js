@@ -59,7 +59,9 @@ const AppointmentSchema = new Schema({
     type: Date,
   },
 
-}, { indexes: [{ doctorID: 1, status: 1, time: 1 }], timestamps: true });
+}, { timestamps: true });
+
+AppointmentSchema.index({ doctorID: 1, status: 1, time: 1 });
 
 
 // Middleware to set date and time before saving the document
