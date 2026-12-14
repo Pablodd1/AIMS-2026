@@ -13,6 +13,7 @@
 //   POST /api/openai/voiceIntake2.0
 const asyncHandler = require('express-async-handler')
 const OpenAI = require('openai')
+const { keepChunk } = require('./scribeController')
 const { toFile } = require('openai')
 const mongoose = require('mongoose')
 const fs = require('fs')
@@ -212,7 +213,12 @@ const getTranscription = asyncHandler(async (req, res) => {
         console.error('getTranscription:', errorMsg)
         return res.json({ response: false, msg: 'Failed to generated transcription: ' + errorMsg })
     } finally {
-        if (req.file && req.file.path) fs.unlink(req.file.path, () => {})
+        if (req.file && req.file.path) {
+            // Scribe durability: live chunks carry patientId — keep the audio server-side
+            // instead of deleting it, so a mid-consult tab crash never loses the recording.
+            if (req.body && req.body.patientId) keepChunk(req.body.patientId, req.file.path)
+            else fs.unlink(req.file.path, () => {})
+        }
     }
 })
 
