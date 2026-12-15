@@ -5,6 +5,15 @@ const { toFile } = require('openai');
 const fs = require('fs');
 const { buildRomTable } = require('../Helper/romCalculator');
 const { auditChiropracticBilling } = require('../Helper/billingAuditor');
+const {
+  ENCOUNTER_TYPES,
+  getEncounterMeta,
+  buildClassifierPrompt,
+  buildCdiNotePrompt,
+  buildCdiBillingPrompt,
+  buildCdiGapPrompt,
+  buildCdiQualityPrompts,
+} = require('../prompts/cdi');
 
 const openai = new OpenAI({
     apiKey: process.env.OPENAI_KEY, 
@@ -1080,10 +1089,27 @@ function readNoteTemplate() {
   return DEFAULT_NOTE_TEMPLATE;
 }
 const getNoteTemplate = asyncHandler(async (req, res) => {
-  res.json({ success: true, template: readNoteTemplate(), isDefault: !fs.existsSync(NOTE_TEMPLATE_PATH) });
+  res.json({ success: true, template: readNoteTemplate(), isDefault: !fs.existsSync(NOTE_TEMPLATE_PATH), framework: 'Coherence CDI (IMW)', encounterTypes: ENCOUNTER_TYPES });
 });
+// Coherence CDI Sec. I governance: permanent framework/template changes require Dr. Jeffrey Draesel's approval.
+function canEditPermanentTemplate(user) {
+  if (!user) return false;
+  const name = String(user.fullName || ((user.first_name || '') + ' ' + (user.last_name || '')) || user.name || '').toLowerCase();
+  const email = String(user.email || '').toLowerCase();
+  const extra = String(process.env.CDI_TEMPLATE_ADMINS || '').toLowerCase().split(',').map((s) => s.trim()).filter(Boolean);
+  if (name.includes('draesel') || email.includes('draesel')) return true;
+  if (extra.length && (extra.includes(email) || extra.includes(String(user._id || '').toLowerCase()))) return true;
+  return false;
+}
 const saveNoteTemplate = asyncHandler(async (req, res) => {
   try {
+    const caller = req.user ? await User.findById(req.user).select('fullName first_name last_name name email admin').lean().catch(() => null) : null;
+    if (caller && !canEditPermanentTemplate(caller)) {
+      return res.status(403).json({
+        success: false,
+        msg: 'Permanent changes to the Coherence CDI documentation framework require Dr. Jeffrey Draesel\'s explicit approval.',
+      });
+    }
     const { template, reset } = req.body || {};
     if (reset) {
       try { fs.unlinkSync(NOTE_TEMPLATE_PATH); } catch (e) {}
@@ -1091,8 +1117,9 @@ const saveNoteTemplate = asyncHandler(async (req, res) => {
     }
     if (typeof template !== 'string' || !template.trim()) return res.status(400).json({ success: false, msg: 'template required' });
     if (template.length > 20000) return res.status(400).json({ success: false, msg: 'template too long (max 20000 chars)' });
-    fs.writeFileSync(NOTE_TEMPLATE_PATH, JSON.stringify({ template, updatedAt: new Date().toISOString() }, null, 2));
-    res.json({ success: true, template });
+    const updatedBy = caller ? (caller.fullName || caller.email || String(req.user)) : 'system';
+    fs.writeFileSync(NOTE_TEMPLATE_PATH, JSON.stringify({ template, updatedBy, updatedAt: new Date().toISOString() }, null, 2));
+    res.json({ success: true, template, updatedBy });
   } catch (e) {
     res.status(500).json({ success: false, msg: e.message });
   }
@@ -1269,51 +1296,58 @@ INSTRUCTIONS:
   }
 });
 
-// ===== 3-Agent Quality Check =====
+// ===== 3-Agent Quality Check (Coherence CDI Sec. XIII Pre-Sign Gate) =====
 const runQualityCheck = asyncHandler(async (req, res) => {
   try {
-    const { visitId, subjective, objective, assessment, plan, dxCodes, cptCodes } = req.body;
+    const { visitId, subjective, objective, assessment, plan, dxCodes, cptCodes, encounterType, performedToday, plannedFuture, medicalRationale } = req.body;
 
     if (!subjective && !assessment && !plan) {
       return res.status(400).json({ response: false, msg: 'Note content required for quality check' });
     }
 
+    const encMeta = getEncounterMeta(encounterType);
+    const qcPrompts = buildCdiQualityPrompts(encMeta.id);
+
     const noteText = `
+ENCOUNTER TYPE: ${encMeta.id} — ${encMeta.label}
 SUBJECTIVE: ${subjective || 'N/A'}
 OBJECTIVE: ${objective || 'N/A'}
 ASSESSMENT: ${assessment || 'N/A'}
+MEDICAL RATIONALE / CDM: ${medicalRationale || 'N/A'}
+PERFORMED TODAY: ${performedToday || 'N/A'}
+PLANNED / FUTURE: ${plannedFuture || 'N/A'}
 PLAN: ${plan || 'N/A'}
 DX CODES: ${dxCodes ? (typeof dxCodes === 'string' ? dxCodes : dxCodes.map(d => d.code || d).join(', ')) : 'N/A'}
 CPT CODES: ${cptCodes ? (typeof cptCodes === 'string' ? cptCodes : cptCodes.map(d => d.code || d).join(', ')) : 'N/A'}
 `;
 
-    // Run 3 agents in parallel
+    // Run 3 Coherence CDI reviewers in parallel
     const [agent1, agent2, agent3] = await Promise.all([
-      // Agent 1: Medical Accuracy
+      // Agent 1: Clinical Integrity & Medical-Legal Accuracy
       openai.chat.completions.create({
         model: 'gpt-4o-mini',
         temperature: 0,
         messages: [
-          { role: 'system', content: 'You are a medical accuracy reviewer. Check for contradictions, missing critical information, or clinically implausible statements. Return ONLY JSON: {"score": 0-100, "issues": [{"severity": "high|medium|low", "description": "..."}], "summary": "1 sentence"}' },
-          { role: 'user', content: `Review this SOAP note for medical accuracy:\n${noteText}` }
+          { role: 'system', content: qcPrompts.accuracy },
+          { role: 'user', content: `Review this clinical note under Coherence CDI standards:\n${noteText}` }
         ]
       }),
-      // Agent 2: Completeness
+      // Agent 2: Encounter-Specific Completeness & Scope
       openai.chat.completions.create({
         model: 'gpt-4o-mini',
         temperature: 0,
         messages: [
-          { role: 'system', content: 'You are a medical documentation completeness reviewer. Check for missing required elements: chief complaint, HPI, exam findings, assessment, plan. Return ONLY JSON: {"score": 0-100, "missing": [{"field": "...", "importance": "high|medium"}], "summary": "1 sentence"}' },
-          { role: 'user', content: `Check this SOAP note for completeness:\n${noteText}` }
+          { role: 'system', content: qcPrompts.completeness },
+          { role: 'user', content: `Check this clinical note for encounter completeness & scope:\n${noteText}` }
         ]
       }),
-      // Agent 3: Coding Accuracy
+      // Agent 3: Medical Coding & Billing Defensibility
       openai.chat.completions.create({
         model: 'gpt-4o-mini',
         temperature: 0,
         messages: [
-          { role: 'system', content: 'You are a medical coding reviewer. Check if ICD-10 codes match the diagnosis and if CPT codes match the visit complexity. Return ONLY JSON: {"score": 0-100, "codeIssues": [{"code": "...", "issue": "..."}], "summary": "1 sentence"}' },
-          { role: 'user', content: `Review coding for this SOAP note:\n${noteText}` }
+          { role: 'system', content: qcPrompts.coding },
+          { role: 'user', content: `Review coding & billing defensibility for this note:\n${noteText}` }
         ]
       }),
     ]);
@@ -1505,10 +1539,12 @@ const voiceAssistant = asyncHandler(async (req, res) => {
   }
 });
 
-// --- Scribe note generation helpers (added 2026-09-30) ---
-// Model is env-configurable so a faster model can be A/B tested without a code change:
-//   export AIMS_SCRIBE_MODEL=... ; pm2 restart aims-backend --update-env
-const SCRIBE_MODEL = process.env.AIMS_SCRIBE_MODEL || 'gpt-4o-mini';
+// --- Scribe note generation helpers (Coherence CDI multi-agent upgrade) ---
+// Agent 1 (CDI Note Writer) defaults to gpt-4o for 16-section PI/MVA & CDM fidelity;
+// Agent 0 (Classifier) and Agents 2/3 (Coding & Safety) stay on gpt-4o-mini for speed.
+// Override anytime via env: export AIMS_SCRIBE_MODEL=... ; pm2 restart aims-backend --update-env
+const SCRIBE_MODEL = process.env.AIMS_SCRIBE_MODEL || 'gpt-4o';
+const SCRIBE_FAST_MODEL = process.env.AIMS_SCRIBE_FAST_MODEL || 'gpt-4o-mini';
 
 const normKey = (s) => String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, '');
 // The model occasionally drifts on key names (e.g. "HPI" instead of the full label) — map back.
@@ -1557,7 +1593,7 @@ function toTextVal(v) {
 // Frontend posts FormData: text|file, type: "text"|"upload", practice.
 // Expects: {success, code, data:{Subjective,Objective,Assessment,Plan,Medications,...}, Ros, original}
 const generateReportFromAudioFile = asyncHandler(async (req, res) => {
-  const { text, type, patientId } = req.body || {};
+  const { text, type, patientId, encounterType: requestedEncounterType } = req.body || {};
   let transcript = type === 'upload' ? null : text;
   if (type === 'upload' && req.file) {
     const r = await speechToText(req.file).catch((e) => ({ response: false, msg: e && e.message }));
@@ -1607,27 +1643,60 @@ const generateReportFromAudioFile = asyncHandler(async (req, res) => {
         }
       } catch (e) { console.error('[scribe-gen] history fetch failed:', e.message); }
     }
-    const __template = readNoteTemplate();
-    const NOTE_KEYS_HINT = 'Subjective, Objective, Assessment, "Medical Rationale", Plan, Medications, Allergies, SUMMARY, "History of Present Illness (HPI)", "Past Medical History (PMH)", "Chief Complaint", "Physical Examination", "Performed Today (present)", "Planned / Future (not yet done)"';
-    const notePrompt = 'You are an expert medical scribe for a chiropractic clinic. Convert the consultation transcript into ONE comprehensive clinical note covering the full scope of practice for any visit type (initial exam, follow-up, re-evaluation). Return ONLY valid JSON with keys: ' + NOTE_KEYS_HINT + '. Fill every key with the relevant content from the transcript; use "" ONLY when truly not discussed. If family medical history is stated (parents, siblings — e.g. heart attack, diabetes), include it under "Past Medical History (PMH)" prefixed "Family history:"; never omit it. "Medical Rationale" must state the clinical reasoning and medical necessity justifying the Assessment and Plan (why this diagnosis, why this treatment, why medically necessary), based only on the transcript. Also include "ros": an object with keys Constitutional, Eyes, ENT, Cardiovascular, Respiratory, Gastrointestinal, Genitourinary, Musculoskeletal, Skin, Neurological, Psychiatric — each {"type":"Discussed" or "Not discussed","description":"findings for that system"}. Mark a system "Discussed" whenever ANY symptom, history or examination finding for it appears ANYWHERE in the transcript (for example any spinal, joint, muscle or range-of-motion finding makes Musculoskeletal "Discussed"); otherwise description = \'Not discussed during the consultation.\'. Also include: "rangeOfMotion" as an array of {"region","movement","measured","painElicited"} for dictated range-of-motion measurements, and "personalInjuryDossier" as an object for motor-vehicle/slip-and-fall/work injuries if mentioned (accidentRelated, dateOfInjury, mechanismOfInjury{accidentType,impactVelocityMph,patientPosition,seatbeltWorn,airbagDeployed,vehicleDamageSeverity,narrative}, adlDeficits[{activity,severity,baselineVsCurrent}], causationStatement{attestationText,confidenceLevel}); personalInjuryDossier null and rangeOfMotion [] when absent. Only document what the transcript supports — never invent findings. Every value of the main note keys must be a plain string (never a nested object or array). PRESENT vs FUTURE (critical): "Performed Today (present)" holds ONLY what was actually done, ordered or performed during THIS encounter (specific regions adjusted, techniques, modalities, exercises, education, tests done today). "Planned / Future (not yet done)" holds everything the provider plans, orders, refers or recommends for a LATER date (future visits, imaging/studies, labs, referrals, therapy courses, re-exam interval, what to do if not improving) — including anything phrased as will, want to, next time or in the future. NEVER record a planned or future item as if it were performed today, and NEVER leave a performed item only in the plan.\n\nCLINICIAN NOTE TEMPLATE (follow its structure, scope and voice exactly; it is the provider\'s documentation standard):\n' + __template;
-    const billPrompt = 'You are a certified professional medical coder and clinical safety reviewer for a chiropractic clinic (billing & safety pass). From the consultation transcript return ONLY valid JSON with: "dxCodes": array of {"code":"ICD-10 code (e.g. M54.6)","description":"full description","primary":true or false} — every diagnosis supported by the transcript, most specific first, including comorbidities that affect care (e.g. I10). "cptCodes": array of {"code":"CPT code","description":"full description","units":1} — codes supported by what was actually performed AND documented this visit: 98940 (1-2 spinal regions), 98941 (3-4 regions), 98942 (5 regions), 98943 (extraspinal), 97110 (therapeutic exercise), 97140 (manual therapy), 97014 (EMS), E/M 99213-99215 when supported; if the transcript supports a higher code than the documentation proves, still code what is proven and note the gap in complianceNotes. "prescriptions": array of {"medication":"drug name","dosage":"e.g. 600 mg","frequency":"e.g. every 8 hours as needed","duration":"e.g. 5 days","instructions":"patient sig — how to take it, e.g. take with food","refills":0} — EVERY medication actually prescribed, ordered or recommended in the consultation (common: ibuprofen, naproxen, cyclobenzaprine, acetaminophen, muscle relaxants). Empty array ONLY if no medication was mentioned. "redFlags": array of {"severity":"critical" or "warning" or "caution","category":"cardiovascular|neurological|infectious|trauma|psychiatric|other","description":"what was found OR what is missing from the documentation that is necessary to support or exclude the diagnosis","recommendation":"what the provider should ask, examine or document next"} — include both true clinical red flags (cauda equina signs, fracture risk, cancer/ infection screens, progressive neuro deficits) AND documentation gaps the provider must close for the diagnosis (e.g. missing vitals, no outcome measures, no neuro screen when indicated). "complianceNotes": array of billing-compliance notes. "confidence":"high|medium|low". "safeToTreat": true or false. RULES: include a "caution" redFlags entry for EVERY important documentation gap (missing vitals, missing outcome measures such as pain scale/ROM baseline, missing neurological or orthopedic screening when indicated, missing consent for manipulation, no follow-up plan) and a "warning"/"critical" entry for every true clinical red flag present in the transcript; return redFlags [] ONLY when the documentation is complete and no clinical concern exists.';
-    const gapPrompt = 'You are a clinical care-gap and safety reviewer for a chiropractic clinic (doctor review pass — runs BEFORE the provider signs). From the consultation transcript return ONLY valid JSON with "gapItems": an array of {"category":"red_flag"|"missing_question"|"missing_therapy"|"missing_testing"|"missing_referral"|"other","severity":"critical"|"warning"|"caution","description":"what is missing, unclear or concerning","recommendation":"the specific question to ask, therapy to consider, test to order, referral to make or action to take"}. Cover ALL of: red_flag — clinical red flags a clinician must exclude for these findings (e.g. cauda equina, fracture, infection, malignancy, progressive neuro deficit) AND documentation needed to exclude them; missing_question — history/exam questions the provider did NOT ask but should have for this presentation; missing_therapy — therapies (adjustment, modalities, exercise, medication) that could be indicated but were not performed, prescribed or planned; missing_testing — imaging or labs not ordered that may be indicated; missing_referral — referrals not made that may be indicated (specialist, imaging, PT); other — any other documentation or care gap. Include ONLY items a reasonable clinician would want flagged for THIS specific encounter — never generic filler. Order: red_flag first, then by clinical importance. Return "gapItems": [] only if truly nothing is missing.';
+    // Agent 0 — Automatic Encounter Classification (18 Coherence CDI encounter types)
+    let resolvedEncounter = null;
+    if (requestedEncounterType && String(requestedEncounterType).trim() && String(requestedEncounterType).toUpperCase() !== 'AUTO') {
+      resolvedEncounter = getEncounterMeta(requestedEncounterType);
+    } else {
+      try {
+        const clsCall = await openai.chat.completions.create({
+          model: SCRIBE_FAST_MODEL,
+          temperature: 0,
+          max_tokens: 120,
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: buildClassifierPrompt() },
+            { role: 'user', content: String(transcript).slice(0, 6000) },
+          ],
+        });
+        const cls = JSON.parse(clsCall.choices[0].message.content || '{}');
+        resolvedEncounter = getEncounterMeta(cls.encounterType);
+      } catch (e) {
+        console.error('[scribe-gen] classifier fallback to DAILY_SOAP:', e && e.message);
+        resolvedEncounter = getEncounterMeta('DAILY_SOAP');
+      }
+    }
+
+    const customTemplate = fs.existsSync(NOTE_TEMPLATE_PATH) ? readNoteTemplate() : '';
+    const notePrompt = buildCdiNotePrompt(resolvedEncounter.id, customTemplate, '');
+    const billPrompt = buildCdiBillingPrompt(resolvedEncounter.id);
+    const gapPrompt = buildCdiGapPrompt(resolvedEncounter.id);
     let [noteCall, billCall, gapCall] = await Promise.all([
       openai.chat.completions.create({
         model: SCRIBE_MODEL,
-        messages: [{ role: 'user', content: notePrompt + (historyContext ? '\n\n' + historyContext : '') + '\n\nTranscript:\n' + transcript }],
+        temperature: 0.1,
+        messages: [
+          { role: 'system', content: notePrompt },
+          { role: 'user', content: (historyContext ? historyContext + '\n\n' : '') + 'Dictation / Consultation Transcript:\n' + transcript },
+        ],
         response_format: { type: 'json_object' },
       }),
       openai.chat.completions.create({
-        model: SCRIBE_MODEL,
+        model: SCRIBE_FAST_MODEL,
         temperature: 0,
-        messages: [{ role: 'user', content: billPrompt + '\n\nTranscript:\n' + transcript }],
+        messages: [
+          { role: 'system', content: billPrompt },
+          { role: 'user', content: 'Dictation / Consultation Transcript:\n' + transcript },
+        ],
         response_format: { type: 'json_object' },
       }),
       openai.chat.completions.create({
-        model: SCRIBE_MODEL,
+        model: SCRIBE_FAST_MODEL,
         temperature: 0,
-        messages: [{ role: 'user', content: gapPrompt + '\n\nTranscript:\n' + transcript }],
+        messages: [
+          { role: 'system', content: gapPrompt },
+          { role: 'user', content: 'Dictation / Consultation Transcript:\n' + transcript },
+        ],
         response_format: { type: 'json_object' },
       }),
     ]);
@@ -1679,18 +1748,54 @@ const generateReportFromAudioFile = asyncHandler(async (req, res) => {
     const pRx = Array.isArray(bill.prescriptions) ? bill.prescriptions.filter(x => x && x.medication).slice(0, 25) : [];
     const pRf = Array.isArray(bill.redFlags) ? bill.redFlags.slice(0, 25) : [];
     const pGap = Array.isArray(gap.gapItems) ? gap.gapItems.filter(x => x && x.description).slice(0, 30) : [];
+    const verifSet = new Set();
+    const pVerification = []
+      .concat(Array.isArray(parsed.clinicianVerificationItems) ? parsed.clinicianVerificationItems : [])
+      .concat(Array.isArray(gap.clinicianVerificationItems) ? gap.clinicianVerificationItems : [])
+      .map((x) => (typeof x === 'string' ? x.trim() : (x && x.description ? String(x.description).trim() : '')))
+      .filter((s) => s && !verifSet.has(s.toLowerCase()) && verifSet.add(s.toLowerCase()))
+      .slice(0, 25);
+    const alertSet = new Set();
+    const pSafetyAlerts = []
+      .concat(Array.isArray(parsed.safetyAlerts) ? parsed.safetyAlerts : [])
+      .concat(Array.isArray(gap.safetyAlerts) ? gap.safetyAlerts : [])
+      .filter((x) => x && x.description)
+      .filter((x) => {
+        const k = String(x.description).trim().toLowerCase();
+        return k && !alertSet.has(k) && alertSet.add(k);
+      })
+      .slice(0, 15);
     data.prescriptions = pRx;
     data.redFlags = pRf;
     data.clinicalReview = pGap;
+    data.encounterType = resolvedEncounter.id;
+    data.encounterLabel = resolvedEncounter.label;
+    data.clinicianVerificationItems = pVerification;
+    data.safetyAlerts = pSafetyAlerts;
     // Ops telemetry: wall time + tokens + which sections came back empty (visible in pm2 logs).
     try {
       const uu = (c) => (c && c.usage) ? (c.usage.prompt_tokens + '+' + c.usage.completion_tokens) : '?';
-      console.log('[scribe-gen]', (Date.now() - __t0) + 'ms', 'model=' + SCRIBE_MODEL,
+      console.log('[scribe-gen]', (Date.now() - __t0) + 'ms', 'model=' + SCRIBE_MODEL, 'enc=' + resolvedEncounter.id,
         'input_chars=' + String(transcript).length,
         'tokens=' + uu(noteCall) + '|' + uu(billCall) + '|' + uu(gapCall),
         'missing=' + JSON.stringify(missing), 'historyUsed=' + historyUsed);
     } catch (e) {}
-    return res.json({ success: true, historyUsed, code: { 'ICD-10 Codes': pDx, 'CPT Codes': pCpt }, data, Ros: rosFinal, original: transcript, prescriptions: pRx, redFlags: pRf, clinicalReview: pGap, billing: { complianceNotes: Array.isArray(bill.complianceNotes) ? bill.complianceNotes : [], confidence: bill.confidence || null, safeToTreat: (bill.safeToTreat !== false) } });
+    return res.json({
+      success: true,
+      historyUsed,
+      encounterType: resolvedEncounter.id,
+      encounterLabel: resolvedEncounter.label,
+      clinicianVerificationItems: pVerification,
+      safetyAlerts: pSafetyAlerts,
+      code: { 'ICD-10 Codes': pDx, 'CPT Codes': pCpt },
+      data,
+      Ros: rosFinal,
+      original: transcript,
+      prescriptions: pRx,
+      redFlags: pRf,
+      clinicalReview: pGap,
+      billing: { complianceNotes: Array.isArray(bill.complianceNotes) ? bill.complianceNotes : [], confidence: bill.confidence || null, safeToTreat: (bill.safeToTreat !== false) },
+    });
   } catch (e) {
     console.error('generateReportFromAudioFile error:', e.message);
     return res.status(500).json({ success: false, msg: (e && e.message) || 'generation failed' });
