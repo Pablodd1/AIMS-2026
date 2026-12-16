@@ -24,7 +24,10 @@ const mammoth = require('mammoth')
 const XLSX = require('xlsx')
 const csv = require('csv-parser')
 
-const openai = new OpenAI({ apiKey: process.env.OPENAI_KEY })
+const openai = new OpenAI({
+  apiKey: process.env.OPENAI_KEY,
+  ...(process.env.OPENAI_BASE_URL ? { baseURL: process.env.OPENAI_BASE_URL } : {}),
+})
 
 const CHAT_MODEL = process.env.LEGACY_CHAT_MODEL || 'gpt-4o-mini'
 // Live-chunk transcription model. Benchmarked on the clinic VPS 2026-09-29: 20s clip

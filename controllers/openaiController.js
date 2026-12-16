@@ -16,7 +16,8 @@ const {
 } = require('../prompts/cdi');
 
 const openai = new OpenAI({
-    apiKey: process.env.OPENAI_KEY, 
+    apiKey: process.env.OPENAI_KEY,
+    ...(process.env.OPENAI_BASE_URL ? { baseURL: process.env.OPENAI_BASE_URL } : {}),
 });
 
 async function speechToText(file)
