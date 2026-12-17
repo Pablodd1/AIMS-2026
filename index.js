@@ -492,6 +492,14 @@ app.get("/contact", (req, res) => {
 const { startCampaignScheduler, getScheduledCampaignsStatus } = require('./utils/campaignScheduler');
 app.get('/api/get/scheduledCampaigns', protect, getScheduledCampaignsStatus);
 
+// Global JSON error middleware for /api/* routes so clients never fail parsing Express default HTML 500s
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = err && err.status ? err.status : (err && err.type === 'entity.too.large' ? 413 : 500);
+  console.error('[express-error]', req.method, req.originalUrl, (err && (err.stack || err.message)) || err);
+  res.status(status).json({ response: false, success: false, msg: (err && err.message) || 'Internal server error' });
+});
+
 const PORT = process.env.PORT || 4000;
 
 app.listen(

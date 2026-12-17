@@ -7,6 +7,8 @@
 // registry (controllers/consentForms.js, generated from the /consent/ page), so a stale
 // or tampered client cannot change what a signature is recorded against.
 const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
 const zlib = require("zlib");
 const asyncHandler = require("express-async-handler");
 const cloudinary = require("cloudinary").v2;
@@ -15,6 +17,7 @@ const nodemailer = require("nodemailer");
 const Patient = require("../models/Patients");
 const User = require("../models/User");
 const CONSENT_FORMS = require("./consentForms");
+const { UPLOAD_ROOT } = require("./localstorage");
 
 const DEFAULT_VERSION = "PRP-2026-09";
 const CONSENT_TEXT = (CONSENT_FORMS[DEFAULT_VERSION] || {}).text || "";
@@ -73,24 +76,62 @@ function imageOk(buf) {
   return jpegOk(buf);
 }
 
+function hasCloudinaryConfig() {
+  if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) {
+    cloudinary.config({
+      cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+      api_key: process.env.CLOUDINARY_API_KEY,
+      api_secret: process.env.CLOUDINARY_API_SECRET,
+    });
+    return true;
+  }
+  return false;
+}
+
+function saveLocalConsentAsset(buf, folder, filename) {
+  const cleanFolder = String(folder || "aims/consents").replace(/^\/+|\/+$/g, "").replace(/\.\./g, "");
+  const cleanName = String(filename || `file-${Date.now()}`).replace(/[^a-zA-Z0-9._-]/g, "_");
+  const key = `${cleanFolder}/${cleanName}`;
+  const fullPath = path.join(UPLOAD_ROOT, key);
+  fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+  fs.writeFileSync(fullPath, buf);
+  return `/aims-service1/api/get/localFile?key=${encodeURIComponent(key)}`;
+}
+
 async function uploadImage(buf, folder, name) {
-  return new Promise((resolve, reject) => {
-    const s = cloudinary.uploader.upload_stream(
-      { folder, public_id: name, resource_type: "image", format: "png" },
-      (e, r) => (e ? reject(e) : resolve(r.secure_url))
-    );
-    s.end(buf);
-  });
+  const ext = pngOk(buf) ? "png" : "jpg";
+  if (hasCloudinaryConfig()) {
+    try {
+      return await new Promise((resolve, reject) => {
+        const s = cloudinary.uploader.upload_stream(
+          { folder, public_id: name, resource_type: "image", format: ext },
+          (e, r) => (e ? reject(e) : resolve(r.secure_url))
+        );
+        s.end(buf);
+      });
+    } catch (e) {
+      console.warn("[consent] Cloudinary image upload failed, falling back to local disk:", e && e.message);
+    }
+  }
+  return saveLocalConsentAsset(buf, folder, `${name}.${ext}`);
 }
 
 async function uploadRaw(buf, folder, name) {
-  return new Promise((resolve, reject) => {
-    const s = cloudinary.uploader.upload_stream(
-      { folder, public_id: name, resource_type: "raw" },
-      (e, r) => (e ? reject(e) : resolve(r.secure_url))
-    );
-    s.end(buf);
-  });
+  if (hasCloudinaryConfig()) {
+    try {
+      return await new Promise((resolve, reject) => {
+        const s = cloudinary.uploader.upload_stream(
+          { folder, public_id: name, resource_type: "raw" },
+          (e, r) => (e ? reject(e) : resolve(r.secure_url))
+        );
+        s.end(buf);
+      });
+    } catch (e) {
+      console.warn("[consent] Cloudinary PDF upload failed, falling back to local disk:", e && e.message);
+    }
+  }
+  const pdfName = String(name).endsWith(".pdf") ? name : `${name}.pdf`;
+  return saveLocalConsentAsset(buf, folder, pdfName);
 }
 
 function buildPdf({ patientName, dob, procedure, procedureDetails, signedAt, consentVersion, sigBuf, photoBuf, providerName, provSigBuf, consentText, procedureDate, area, screening, sourceUrl, textHash, capturedBy }) {
@@ -170,6 +211,7 @@ async function sendReportEmail(pdfBuf, patientName, procedure, signedAt, record)
 }
 
 const submitConsent = asyncHandler(async (req, res) => {
+  try {
   const {
     patientId, procedure, procedureDetails, signatureDataUrl, photoDataUrl,
     providerName, providerSignatureDataUrl,
@@ -274,16 +316,36 @@ const submitConsent = asyncHandler(async (req, res) => {
   }
 
   let emailed = false;
-  try { await sendReportEmail(pdfBuf, patient.fullName, procedure, signedAt, record); emailed = true; }
-  catch (e) { console.error("consent email failed:", e.message); }
+  if (process.env.CONSENT_MAIL_USER && process.env.CONSENT_MAIL_PASS) {
+    try { await sendReportEmail(pdfBuf, patient.fullName, procedure, signedAt, record); emailed = true; }
+    catch (e) { console.error("consent email failed:", e.message); }
+  }
 
-  res.json({ response: true, consent: record, emailed, textSource: resolved.source, textSha256: textHash });
+  return res.json({ response: true, consent: record, emailed, textSource: resolved.source, textSha256: textHash });
+  } catch (err) {
+    console.error("[consent] submitConsent error:", err && (err.stack || err.message || err));
+    return res.status(500).json({ response: false, msg: "Failed to save consent: " + ((err && err.message) || "unexpected server error") });
+  }
 });
 
 const getConsents = asyncHandler(async (req, res) => {
-  const patient = await Patient.findById(req.query.id).select("consents fullName");
+  const patient = await Patient.findById(req.query.id).select("consents fullName").lean();
   if (!patient) return res.status(404).json({ response: false, msg: "Patient not found" });
-  res.json({ response: true, fullName: patient.fullName, consents: patient.consents || [] });
+  const tok = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "").trim();
+  const signLocal = (u) => {
+    if (tok && typeof u === "string" && u.includes("/api/get/localFile?") && !u.includes("token=")) {
+      return `${u}&token=${encodeURIComponent(tok)}`;
+    }
+    return u;
+  };
+  const consents = (patient.consents || []).map((c) => ({
+    ...c,
+    pdfUrl: signLocal(c.pdfUrl),
+    signatureUrl: signLocal(c.signatureUrl),
+    providerSignatureUrl: signLocal(c.providerSignatureUrl),
+    photoUrl: signLocal(c.photoUrl),
+  }));
+  res.json({ response: true, fullName: patient.fullName, consents });
 });
 
 // Canonical forms the clinic is using right now (versions + text lengths) — lets the
